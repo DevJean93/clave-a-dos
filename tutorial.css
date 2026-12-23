@@ -1,0 +1,12 @@
+/* Ronda guiada: los intentos ocupan lo que sobra y el teclado queda abajo */
+.tutor{display:flex;flex-direction:column;gap:12px;min-height:calc(100vh - 32px);min-height:calc(100dvh - max(16px,env(safe-area-inset-top)) - max(16px,env(safe-area-inset-bottom)))}
+.tutor .tries{flex:1;display:flex;flex-direction:column;gap:6px}
+.tutor .say{margin-left:0;padding:10px 14px}
+.tutor .say b{font-size:17px}
+.tutor .say p{margin-top:3px}
+.tutor .say p .num{display:inline;letter-spacing:.06em}
+.tutor .leg:last-child{margin-bottom:0}
+.tutor .next{outline:3px solid var(--p0);outline-offset:2px;animation:marca 1s infinite}
+@keyframes marca{50%{outline-offset:-1px}}
+.tutor .btn.next{outline:0}
+@media (max-height:640px){.tutor{gap:8px}.tutor .say{padding:7px 12px}.tutor .btn{min-height:46px;padding:8px 14px}}
