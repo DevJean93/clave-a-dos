@@ -176,6 +176,15 @@ const PRE='clave-a-dos-';
 const mkCode=()=>Array.from({length:5},()=>'ABCDEFGHJKMNPQRSTUVWXYZ'[Math.floor(Math.random()*23)]).join('');
 function send(m){if(conn&&conn.open)try{conn.send(m)}catch(e){}}
 function mkPeer(id){const o=window.CLAVE_PEER||{};return id?new Peer(id,o):new Peer(o)}
+/* La sala en espera se guarda aparte: al ir a mandar el enlace, el teléfono puede cerrar la pestaña y al volver debe seguir abierta. */
+const LOBBY='clave-sala',LOBBY_TIME=30*60*1000;
+const saveLobby=()=>store.set(LOBBY,{room,at:Date.now()});
+/* Vuelve a anunciar la sala con el mismo código, sin cortar la partida. */
+function announce(){
+  if(!peer||peer.destroyed){host(false);return}
+  if(!peer.disconnected) peer.disconnect();
+  peer.reconnect();
+}
 function netStop(){clearTimeout(retry);if(peer){const p=peer;peer=null;conn=null;try{p.destroy()}catch(e){}}conn=null;linkUp=false}
 function setLink(up){
   if(up===linkUp) return;
@@ -186,7 +195,7 @@ function setLink(up){
 function host(isNew){
   netStop();fresh=isNew;if(isNew)room=mkCode();
   const p=peer=mkPeer(PRE+room);
-  p.on('open',()=>{if(peer!==p)return;ui.netReady=true;render()});
+  p.on('open',()=>{if(peer!==p)return;fresh=false;ui.netReady=true;if(!S)saveLobby();render()});
   p.on('connection',c=>{
     c.on('data',m=>{
       if(peer!==p||!m) return;
@@ -200,7 +209,7 @@ function host(isNew){
         const old=conn;conn=c;if(old&&old!==c)try{old.close()}catch(e){}
         guestTok=m.tok;lastRx=Date.now();
         const nm=String(m.name||'').trim().slice(0,14)||'Jugador 2';
-        if(!S) S=newMatch(matchCfg(),[names[0]||'Jugador 1',nm]); else S.names[1]=nm;
+        if(!S){S=newMatch(matchCfg(),[names[0]||'Jugador 1',nm]);store.set(LOBBY,null)}else S.names[1]=nm;
         linkUp=true;unpause();sync();return;
       }
       if(c!==conn) return;
@@ -235,11 +244,11 @@ function guest(){
       if(m.t==='full'){netStop();joinErr='Esa sala ya tiene dos jugadores.';V=null;screen='join';render()}
     });
     c.on('close',()=>{if(peer===p){setLink(false);again(1500)}});
-    clearTimeout(retry);retry=setTimeout(()=>{if(peer===p&&!linkUp){if(!V){joinErr='La conexión está tardando. Sigo intentando…';render()}guest()}},12000);
+    clearTimeout(retry);retry=setTimeout(()=>{if(peer===p&&!linkUp){if(!V){joinErr='Los teléfonos no logran conectarse. Si alguno usa datos móviles, prueben con otra red. Sigo intentando…';render()}guest()}},12000);
   });
   p.on('error',e=>{
     if(peer!==p) return;
-    if(!V){joinErr=e.type==='peer-unavailable'?'No encuentro esa sala. Revisa el código y que tu pareja tenga el juego abierto. Sigo intentando…':'No hay conexión con el servidor. Sigo intentando…';render()}
+    if(!V){joinErr=e.type==='peer-unavailable'?'No encuentro esa sala. Revisa el código y pídele a tu pareja que vuelva al juego y deje la sala a la vista. Sigo intentando…':'No hay conexión con el servidor. Sigo intentando…';render()}
     setLink(false);again(3000);
   });
 }
@@ -250,9 +259,12 @@ setInterval(()=>{
 },2500);
 document.addEventListener('visibilitychange',()=>{
   if(document.hidden||!peer) return;
-  if(peer.destroyed) mode==='host'?host(false):guest();
+  // en segundo plano el servidor puede olvidar la sala sin que este teléfono se entere
+  if(mode==='host') announce();
+  else if(peer.destroyed) guest();
   else if(peer.disconnected) peer.reconnect();
 });
+addEventListener('online',()=>{if(mode==='host'&&peer)announce()});
 
 /* ============ Pantallas ============ */
 const tile=(d,c='')=>`<span class="t ${c}">${d}</span>`;
@@ -340,7 +352,7 @@ setup(){
   <button class="btn" data-act="start">${mode==='host'?'Crear sala':'Empezar'}</button>`;
 },
 lobby(){
-  return `<div class="push"><h2>Invita a tu pareja</h2><p class="soft" style="margin-top:8px">Mándale el enlace o díctale el código. La partida empieza sola cuando entre.</p></div>
+  return `<div class="push"><h2>Invita a tu pareja</h2><p class="soft" style="margin-top:8px">Mándale el enlace o díctale el código. La partida empieza sola cuando entre. Después de mandarlo, vuelve aquí y deja esta pantalla abierta.</p></div>
   <div class="card code" aria-label="Código de sala">${room}</div>
   <button class="btn" data-act="share">Enviar enlace</button>
   <p class="soft" role="status" style="text-align:center">${ui.netReady?'Sala abierta. Esperando…':'Abriendo la sala…'}</p>
@@ -449,7 +461,7 @@ let tt;function toast(m){document.querySelectorAll('.toast').forEach(e=>e.remove
 function fly(e,p){if(!Object.keys(REACTIONS).includes(e))return;Sonido.emo();const d=document.createElement('div');d.className='fly c'+p;d.innerHTML=REACTIONS[e][1];document.body.append(d);setTimeout(()=>d.remove(),1800)}
 
 /* ============ Acciones ============ */
-function leave(){netStop();clearTimeout(botTimer);S=V=null;mode=null;cover=handoff=false;guestTok=null;joinErr='';room='';marksBy={};resetUi();screen='home';render()}
+function leave(){if(screen==='lobby')store.set(LOBBY,null);netStop();clearTimeout(botTimer);S=V=null;mode=null;cover=handoff=false;guestTok=null;joinErr='';room='';marksBy={};resetUi();screen='home';render()}
 const acts={
   home:leave,
   setup(b){if(b.dataset.m==='host'&&Instalar.blocked())return;mode=b.dataset.m;ui.custom=!!b.dataset.open;screen='setup';render()},
@@ -548,4 +560,8 @@ if(/^[A-Z]{5}$/.test(inv)){
   const s=store.get('clave-save');
   if(s&&s.mode==='guest'&&s.room===inv){render();acts.resume()}
   else{room=inv;mode='guest';screen='join';render()}
-}else render();
+}else{
+  const l=store.get(LOBBY);
+  if(!inv&&l&&Date.now()-l.at<LOBBY_TIME&&navigator.onLine&&window.Peer){mode='host';room=l.room;screen='lobby';host(false)}
+  render();
+}
