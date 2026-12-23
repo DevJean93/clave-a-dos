@@ -1,0 +1,459 @@
+'use strict';
+/* ============ Motor del juego (no toca la pantalla) ============ */
+const DEF={digits:5,max:10,repeat:true,fb:'pos',last:true,hint:true,timer:0,wins:1,prize:''};
+const PRIZES=['Quien pierde prepara el desayuno','Quien pierde da un masaje de 10 minutos','Quien gana elige la película','Quien pierde invita el postre','Quien pierde lava los platos','Quien gana elige la próxima cita'];
+
+function feedback(secret,guess){
+  const r=Array(guess.length).fill('x'),left={};
+  for(let i=0;i<guess.length;i++) if(guess[i]===secret[i]) r[i]='g'; else left[secret[i]]=(left[secret[i]]||0)+1;
+  for(let i=0;i<guess.length;i++) if(r[i]!=='g'&&left[guess[i]]>0){r[i]='y';left[guess[i]]--}
+  return r.join('');
+}
+function problem(cfg,v){
+  if(!/^\d+$/.test(v)||v.length!==cfg.digits) return `Escribe ${cfg.digits} dígitos`;
+  if(!cfg.repeat&&new Set(v).size!==v.length) return 'En esta partida no se repiten dígitos';
+  return '';
+}
+function randomSecret(cfg){
+  const pool=[...'0123456789'];let s='';
+  while(s.length<cfg.digits){const i=Math.floor(Math.random()*pool.length);s+=pool[i];if(!cfg.repeat)pool.splice(i,1)}
+  return s;
+}
+function newMatch(cfg,names){
+  return freshRound({cfg,names,score:[0,0],round:0,starter:Math.random()<.5?0:1});
+}
+function freshRound(S){
+  return Object.assign(S,{phase:'secret',round:S.round+1,starter:1-S.starter,turn:1-S.starter,secrets:[null,null],log:[[],[]],hints:[false,false],ready:[false,false],winner:null,deadline:null,paused:null});
+}
+const solved=(S,p)=>S.log[p].some(e=>e.t==='g'&&e.v===S.secrets[1-p]);
+function canHint(S,p){
+  return S.cfg.hint&&!S.hints[p]&&S.phase==='play'&&S.turn===p&&!solved(S,1-p)&&!(S.cfg.max&&S.log[p].length>=S.cfg.max-1);
+}
+function arm(S){S.paused=null;S.deadline=S.phase==='play'&&S.cfg.timer?Date.now()+S.cfg.timer*1000:null}
+/* Aplica una jugada. Devuelve un texto si no es válida. */
+function act(S,p,a){
+  const o=1-p;
+  if(a.t==='secret'){
+    if(S.phase!=='secret'||S.secrets[p]) return 'Ya elegiste tu número';
+    const e=problem(S.cfg,String(a.v));if(e) return e;
+    S.secrets[p]=String(a.v);
+    if(S.secrets[o]) S.phase='play';
+    return '';
+  }
+  if(a.t==='next'){
+    if(S.phase!=='round'&&S.phase!=='match') return '';
+    S.ready[p]=true;
+    if(S.ready[0]&&S.ready[1]){if(S.phase==='match'){S.score=[0,0];S.round=0}freshRound(S)}
+    return '';
+  }
+  if(S.phase!=='play'||S.turn!==p) return 'Todavía no es tu turno';
+  if(a.t==='guess'){
+    const v=String(a.v),e=problem(S.cfg,v);if(e) return e;
+    S.log[p].push({t:'g',v,fb:feedback(S.secrets[o],v)});
+  }else if(a.t==='hint'){
+    if(!canHint(S,p)) return 'Ahora no puedes pedir pista';
+    const known=new Set();
+    S.log[p].forEach(e=>{if(e.t==='g')[...e.fb].forEach((c,i)=>c==='g'&&known.add(i))});
+    let opts=[...Array(S.cfg.digits).keys()];
+    if(S.cfg.fb==='pos'){const u=opts.filter(i=>!known.has(i));if(u.length)opts=u}
+    const i=opts[Math.floor(Math.random()*opts.length)];
+    S.hints[p]=true;S.log[p].push({t:'h',i,d:S.secrets[o][i]});
+  }else if(a.t==='skip') S.log[p].push({t:'s'});
+  else return '';
+  S.deadline=S.paused=null;
+  const w=[solved(S,0),solved(S,1)],even=S.log[0].length===S.log[1].length;
+  if((w[0]||w[1])&&(!S.cfg.last||even)) finish(S,w[0]&&w[1]?-1:w[0]?0:1);
+  else if(!w[0]&&!w[1]&&S.cfg.max&&even&&S.log[0].length>=S.cfg.max) finish(S,-1);
+  else S.turn=o;
+  return '';
+}
+function finish(S,w){
+  S.winner=w;if(w>=0)S.score[w]++;
+  S.phase=w>=0&&S.score[w]>=S.cfg.wins?'match':'round';
+}
+/* Lo que puede ver cada jugador: nunca incluye el secreto del rival. */
+function viewOf(S,p){
+  const end=S.phase==='round'||S.phase==='match',count=S.cfg.fb==='count';
+  const log=S.log.map(l=>l.map(e=>e.t!=='g'?e:count?{t:'g',v:e.v,g:[...e.fb].filter(c=>c==='g').length,y:[...e.fb].filter(c=>c==='y').length}:e));
+  return {me:p,cfg:S.cfg,names:S.names,phase:S.phase,round:S.round,score:S.score,turn:S.turn,starter:S.starter,log,
+    mine:S.secrets[p],theirsReady:!!S.secrets[1-p],secrets:end?S.secrets:null,winner:S.winner,ready:S.ready,
+    hint:canHint(S,p),lastCall:S.phase==='play'&&solved(S,1-S.turn),
+    left:S.deadline?Math.max(0,S.deadline-Date.now()):S.paused};
+}
+
+/* ============ Estado de la app ============ */
+const $=document.getElementById('app');
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const store={get(k){try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}},set(k,v){try{v===null?localStorage.removeItem(k):localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+const prefs=store.get('clave-prefs')||{};
+let cfg=Object.assign({},DEF,prefs.cfg);
+let names=prefs.names||['',''];
+let screen='home',mode=null;      // mode: local | host | guest
+let S=null,V=null;                // S solo existe en local y en quien crea la sala
+let ui={},viewer=0,cover=false,handoff=false,clockEnd=null;
+let room='',tok=prefs.tok||Math.random().toString(36).slice(2),guestTok=null,joinErr='';
+const savePrefs=()=>store.set('clave-prefs',{cfg,names,tok});savePrefs();
+const resetUi=()=>{ui={buf:'',tab:'me',note:false,marks:{},peek:false,hide:true,seen:-1}};resetUi();
+
+function persist(){
+  if(mode==='guest') store.set('clave-save',{mode,room});
+  else if(S) store.set('clave-save',{mode,room,S,guestTok,viewer});
+}
+function sync(){ // después de cualquier cambio en S
+  persist();
+  if(mode==='host') send({t:'state',v:viewOf(S,1)});
+  setView(viewOf(S,mode==='local'?viewer:0));
+}
+function setView(v){
+  const key=x=>x&&x.phase+x.round;
+  const before=V;
+  if(!V||key(V)!==key(v)||V.me!==v.me){const m=V&&V.me===v.me&&V.round===v.round?ui.marks:(marksBy[v.me+'-'+v.round]||{});resetUi();ui.marks=m;ui.seen=v.log[v.me].length}
+  V=v;clockEnd=v.left!=null&&online()?Date.now()+v.left:null;
+  screen='game';
+  if(before&&before.phase==='play'&&v.phase==='play'&&before.turn!==v.turn&&v.turn===v.me&&mode!=='local'){ui.tab='me';if(navigator.vibrate)navigator.vibrate(60)}
+  render();
+}
+let marksBy={};
+function play(a){
+  if(mode==='guest'){send({t:'act',a});return}
+  const p=mode==='local'?viewer:0;
+  apply(p,a);
+}
+function apply(p,a){
+  const phase=S.phase,err=act(S,p,a);
+  if(err){if(mode==='host'&&p===1)send({t:'err',m:err});else toast(err);return}
+  if(mode==='local'){
+    if(a.t==='secret'){viewer=S.phase==='play'?S.turn:1-p;cover=true}
+    else if(a.t==='next'){act(S,1-p,{t:'next'});viewer=0;cover=true;marksBy={}}
+    else if(S.phase==='play'){handoff=true}
+  }else{
+    if(S.phase==='play') arm(S);
+    if(phase!==S.phase&&S.phase==='secret') marksBy={};
+    if(!linkUp) pause();
+  }
+  sync();
+}
+function pause(){if(S&&S.deadline){S.paused=Math.max(0,S.deadline-Date.now());S.deadline=null}}
+function unpause(){if(S&&S.paused!=null){S.deadline=Date.now()+S.paused;S.paused=null}}
+const online=()=>mode==='local'||linkUp;
+
+setInterval(()=>{
+  if(S&&S.phase==='play'&&S.deadline&&Date.now()>=S.deadline){
+    const p=S.turn;S.deadline=null;toast(`Se acabó el tiempo de ${S.names[p]}`);
+    if(mode==='host')send({t:'toast',m:`Se acabó el tiempo de ${S.names[p]}`});
+    apply(p,{t:'skip'});
+  }
+  const c=document.getElementById('clk');
+  if(c){const s=clockEnd?Math.max(0,Math.ceil((clockEnd-Date.now())/1000)):null;c.textContent=s===null?'':s+' s';c.parentNode.classList.toggle('low',s!==null&&s<=10)}
+},250);
+
+/* ============ Conexión entre teléfonos (PeerJS / WebRTC) ============ */
+let peer=null,conn=null,linkUp=false,lastRx=0,retry=null,fresh=false;
+const PRE='clave-a-dos-';
+const mkCode=()=>Array.from({length:5},()=>'ABCDEFGHJKMNPQRSTUVWXYZ'[Math.floor(Math.random()*23)]).join('');
+function send(m){if(conn&&conn.open)try{conn.send(m)}catch(e){}}
+function mkPeer(id){const o=window.CLAVE_PEER||{};return id?new Peer(id,o):new Peer(o)}
+function netStop(){clearTimeout(retry);if(peer){const p=peer;peer=null;conn=null;try{p.destroy()}catch(e){}}conn=null;linkUp=false}
+function setLink(up){
+  if(up===linkUp) return;
+  linkUp=up;
+  if(mode==='host'&&S){up?unpause():pause();sync()}
+  else if(V){if(!up)clockEnd=null;render()}
+}
+function host(isNew){
+  netStop();fresh=isNew;if(isNew)room=mkCode();
+  const p=peer=mkPeer(PRE+room);
+  p.on('open',()=>{if(peer!==p)return;ui.netReady=true;render()});
+  p.on('connection',c=>{
+    c.on('data',m=>{
+      if(peer!==p||!m) return;
+      if(m.t==='hi'){
+        if(guestTok&&m.tok!==guestTok){c.send({t:'full'});setTimeout(()=>c.close(),500);return}
+        const old=conn;conn=c;if(old&&old!==c)try{old.close()}catch(e){}
+        guestTok=m.tok;lastRx=Date.now();
+        const nm=String(m.name||'').trim().slice(0,14)||'Jugador 2';
+        if(!S) S=newMatch(cfg,[names[0]||'Jugador 1',nm]); else S.names[1]=nm;
+        linkUp=true;unpause();sync();return;
+      }
+      if(c!==conn) return;
+      lastRx=Date.now();if(!linkUp)setLink(true);
+      if(m.t==='act'&&S&&m.a&&m.a.t!=='skip') apply(1,m.a);
+      if(m.t==='emo') fly(m.e);
+      if(m.t==='bye') toast(`${S?S.names[1]:'Tu pareja'} salió de la partida`);
+    });
+    c.on('close',()=>{if(c===conn){conn=null;setLink(false)}});
+  });
+  p.on('disconnected',()=>{if(peer===p)setTimeout(()=>{if(peer===p&&p.disconnected&&!p.destroyed)p.reconnect()},1200)});
+  p.on('error',e=>{
+    if(peer!==p) return;
+    if(e.type==='unavailable-id'){if(fresh&&!S)host(true);else{clearTimeout(retry);retry=setTimeout(()=>host(false),4000)}}
+    else if(e.type==='browser-incompatible') toast('Este navegador no permite jugar en línea');
+    else if(p.destroyed||e.type==='network'||e.type==='server-error'){ui.netReady=false;render();clearTimeout(retry);retry=setTimeout(()=>{if(peer===p&&(p.destroyed||!p.open))host(false)},4000)}
+  });
+}
+function guest(){
+  netStop();const p=peer=mkPeer();
+  const again=ms=>{clearTimeout(retry);retry=setTimeout(()=>{if(peer===p)guest()},ms)};
+  p.on('open',()=>{
+    if(peer!==p) return;
+    const c=conn=p.connect(PRE+room,{reliable:true});
+    c.on('open',()=>{lastRx=Date.now();c.send({t:'hi',tok,name:names[0]})});
+    c.on('data',m=>{
+      if(peer!==p||!m) return;
+      lastRx=Date.now();
+      if(m.t==='state'){linkUp=true;joinErr='';persist();if(!V||V.round!==m.v.round)marksBy={};setView(m.v)}
+      if(m.t==='err')toast(m.m);if(m.t==='toast')toast(m.m);if(m.t==='emo')fly(m.e);
+      if(m.t==='bye')toast('Tu pareja salió de la partida');
+      if(m.t==='full'){netStop();joinErr='Esa sala ya tiene dos jugadores.';V=null;screen='join';render()}
+    });
+    c.on('close',()=>{if(peer===p){setLink(false);again(1500)}});
+    clearTimeout(retry);retry=setTimeout(()=>{if(peer===p&&!linkUp){if(!V){joinErr='La conexión está tardando. Sigo intentando…';render()}guest()}},12000);
+  });
+  p.on('error',e=>{
+    if(peer!==p) return;
+    if(!V){joinErr=e.type==='peer-unavailable'?'No encuentro esa sala. Revisa el código y que tu pareja tenga el juego abierto. Sigo intentando…':'No hay conexión con el servidor. Sigo intentando…';render()}
+    setLink(false);again(3000);
+  });
+}
+setInterval(()=>{
+  if(mode!=='host'&&mode!=='guest') return;
+  send({t:'ping'});
+  if(linkUp&&Date.now()-lastRx>10000){setLink(false);if(mode==='guest')guest()}
+},2500);
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden||!peer) return;
+  if(peer.destroyed) mode==='host'?host(false):guest();
+  else if(peer.disconnected) peer.reconnect();
+});
+
+/* ============ Pantallas ============ */
+const tile=(d,c='')=>`<span class="t ${c}">${d}</span>`;
+const seg=(k,opts)=>`<div class="seg" role="group">${opts.map(([v,l])=>`<button data-act="cfg" data-k="${k}" data-v="${v}" aria-pressed="${String(cfg[k])===String(v)}">${l}</button>`).join('')}</div>`;
+const sw=(k,t,d)=>`<div class="opt row"><div class="grow"><b>${t}</b><small>${d}</small></div><button class="sw" role="switch" aria-label="${t}" aria-checked="${cfg[k]}" data-act="tog" data-k="${k}"></button></div>`;
+
+const screens={
+home(){
+  const sv=store.get('clave-save');
+  return `<div class="push"><div class="hero" aria-hidden="true">${tile(4,'g')}${tile(0,'x')}${tile(7,'y')}${tile(2,'g')}${tile(9,'x')}</div>
+  <h1>Clave a dos</h1><p class="soft" style="margin-top:10px;font-size:18px">Cada quien esconde un número. Gana quien descubra primero el del otro.</p></div>
+  <div class="stack">
+    ${sv?'<button class="btn" data-act="resume">Continuar partida</button>':''}
+    <button class="btn c0" data-act="setup" data-m="host">Crear sala para dos teléfonos</button>
+    <button class="btn c1" data-act="join">Unirme con un código</button>
+    <button class="btn alt" data-act="setup" data-m="local">Jugar en este teléfono</button>
+  </div>
+  <details class="push"><summary>Cómo se juega</summary>
+    <p>Los dos eligen un número secreto y se turnan para adivinar. Después de cada intento aparece qué tan cerca estuvo:</p>
+    <div class="leg">${tile(4,'g')}<span>El dígito está y en esa posición.</span></div>
+    <div class="leg">${tile(7,'y')}<span>El dígito está, pero en otra posición.</span></div>
+    <div class="leg">${tile(0,'x')}<span>El dígito no está, o ya no quedan más iguales.</span></div>
+    <p>El número puede empezar con cero.</p>
+  </details>`;
+},
+setup(){
+  return `<div class="row"><h2 class="grow">Reglas de la partida</h2><button class="link" data-act="home">Volver</button></div>
+  <div class="card stack">
+    <div><label for="n0">${mode==='host'?'Tu nombre':'Jugador 1'}</label><input type="text" id="n0" maxlength="14" autocomplete="off" value="${esc(names[0])}"></div>
+    ${mode==='local'?`<div><label for="n1">Jugador 2</label><input type="text" id="n1" maxlength="14" autocomplete="off" value="${esc(names[1])}"></div>`:''}
+  </div>
+  <div class="card">
+    <div class="opt"><b>Dígitos del número</b>${seg('digits',[[3,3],[4,4],[5,5],[6,6]])}</div>
+    <div class="opt"><b>Intentos por jugador</b>${seg('max',[[6,6],[8,8],[10,10],[15,15],[0,'Sin límite']])}</div>
+    <div class="opt"><b>Respuesta a cada intento</b><small>${cfg.fb==='pos'?'Se ve cuál dígito acertó y cuál está en otra posición.':'Más difícil: solo se dice cuántos acertaron, no cuáles.'}</small>${seg('fb',[['pos','Por dígito'],['count','Solo cantidades']])}</div>
+    <div class="opt"><b>Tiempo por turno</b><small>Si se acaba, se pierde el turno.</small>${seg('timer',[[0,'Libre'],[30,'30 s'],[60,'60 s'],[120,'2 min']])}</div>
+    <div class="opt"><b>Rondas para ganar</b><small>Se turnan quién empieza.</small>${seg('wins',[[1,1],[2,2],[3,3]])}</div>
+    ${sw('repeat','Permitir dígitos repetidos','Por ejemplo, 77012.')}
+    ${sw('last','Última oportunidad','Si quien empezó acierta, el otro tiene un intento más para empatar.')}
+    ${sw('hint','Una pista por ronda','Revela un dígito en su posición, pero gasta el turno.')}
+  </div>
+  <div class="card"><label for="pz">Apuesta (opcional)</label><input type="text" id="pz" maxlength="70" autocomplete="off" value="${esc(cfg.prize)}" placeholder="Quien pierde…"><button class="link" data-act="prize">Sugerir una</button></div>
+  <button class="btn" data-act="start">${mode==='host'?'Crear sala':'Empezar'}</button>`;
+},
+lobby(){
+  return `<div class="push"><h2>Invita a tu pareja</h2><p class="soft" style="margin-top:8px">Mándale el enlace o díctale el código. La partida empieza sola cuando entre.</p></div>
+  <div class="card code" aria-label="Código de sala">${room}</div>
+  <button class="btn" data-act="share">Enviar enlace</button>
+  <p class="soft" role="status" style="text-align:center">${ui.netReady?'Sala abierta. Esperando…':'Abriendo la sala…'}</p>
+  <button class="link push" data-act="quit">Cancelar</button>`;
+},
+join(){
+  return `<div class="push"><h2>Entrar a una sala</h2></div>
+  <div class="card stack">
+    <div><label for="n0">Tu nombre</label><input type="text" id="n0" maxlength="14" autocomplete="off" value="${esc(names[0])}"></div>
+    <div><label for="rc">Código de sala</label><input type="text" id="rc" maxlength="5" autocapitalize="characters" autocomplete="off" spellcheck="false" value="${esc(room)}" style="text-transform:uppercase;letter-spacing:.2em;font-weight:800"></div>
+  </div>
+  ${joinErr?`<p class="net" role="status">${joinErr}</p>`:ui.joining?'<p class="soft" role="status">Conectando…</p>':''}
+  <button class="btn c1" data-act="dojoin" ${ui.joining&&!joinErr?'disabled':''}>Entrar</button>
+  <button class="link push" data-act="quit">Volver</button>`;
+},
+game(){
+  if(mode==='local'&&cover) return coverView();
+  return V.phase==='secret'?secretView():V.phase==='play'?playView():endView();
+}};
+
+function coverView(){
+  const n=esc(V.names[viewer]),sec=S.phase==='secret';
+  return `<div class="cover c${viewer}"><h1>Turno de ${n}</h1><p style="font-size:18px">${sec?'Vas a escribir tu número secreto.':'Vas a ver tus intentos.'} Que ${esc(V.names[1-viewer])} no mire la pantalla.</p><button class="btn" data-act="uncover">Soy ${n}</button></div>`;
+}
+const netBar=()=>mode!=='local'&&!linkUp?'<div class="net" role="status">Se perdió la conexión con tu pareja. Reconectando…</div>':'';
+function padView(best={}){
+  return `<div class="pad">${[1,2,3,4,5,6,7,8,9,0].map(d=>`<button data-act="key" data-d="${d}" class="${best[d]||''} ${ui.marks[d]?'mark':''}" aria-label="${d}${ui.marks[d]?', descartado':''}">${d}</button>`).join('')}</div>`;
+}
+function inputView(hide){
+  const n=V.cfg.digits;
+  return `<div class="in" aria-label="Número escrito">${Array.from({length:n},(_,i)=>tile(ui.buf[i]===undefined?'':hide?'•':ui.buf[i],i===ui.buf.length?'cur':'')).join('')}</div>`;
+}
+function secretView(){
+  if(V.mine) return `${netBar()}<div class="push"><h2>Tu número está guardado</h2><p class="soft" style="margin-top:8px">Esperando a que ${esc(V.names[1-V.me])} elija el suyo.</p></div><div class="in">${[...V.mine].map(d=>tile(d)).join('')}</div><button class="link push" data-act="quit">Salir de la partida</button>`;
+  return `${netBar()}<div class="row"><h2 class="grow">Elige tu número secreto</h2><button class="link" data-act="quit">Salir</button></div>
+  <p class="soft">${V.cfg.digits} dígitos${V.cfg.repeat?', se pueden repetir':', sin repetir'}. ${esc(V.names[1-V.me])} intentará adivinarlo${V.cfg.max?` en ${V.cfg.max} intentos`:''}.</p>
+  ${V.cfg.prize?`<p class="prize">${esc(V.cfg.prize)}</p>`:''}
+  <div class="push">${inputView(ui.hide)}</div>
+  <div class="tools"><button data-act="hide" aria-pressed="${!ui.hide}">${ui.hide?'Ver número':'Ocultar'}</button><button data-act="rand">Al azar</button><button data-act="del">Borrar</button></div>
+  ${padView()}
+  <button class="btn c${V.me}" data-act="ok" ${ui.buf.length<V.cfg.digits?'disabled':''}>Guardar número</button>`;
+}
+function rowView(e,i,isNew){
+  if(e.t==='h') return `<div class="h"><i>${i+1}</i><div class="ev">Pista: la posición ${e.i+1} es <b class="num">${e.d}</b></div></div>`;
+  if(e.t==='s') return `<div class="h"><i>${i+1}</i><div class="ev">Turno perdido por tiempo</div></div>`;
+  const names={g:'correcto',y:'en otra posición',x:'no está'};
+  if(e.fb) return `<div class="h ${isNew?'new':''}"><i>${i+1}</i><div class="tiles" role="img" aria-label="${[...e.v].map((d,j)=>d+' '+names[e.fb[j]]).join(', ')}">${[...e.v].map((d,j)=>tile(d,e.fb[j])).join('')}</div></div>`;
+  return `<div class="h ${isNew?'new':''}"><i>${i+1}</i><div class="tiles">${[...e.v].map(d=>tile(d)).join('')}</div><div class="cnt num"><span class="cg" aria-label="${e.g} en su posición">${e.g}</span><span class="cy" aria-label="${e.y} en otra posición">${e.y}</span></div></div>`;
+}
+function scoreView(){
+  const c=V.cfg,sub=p=>`${V.log[p].length}${c.max?' de '+c.max:''} ${V.log[p].length===1&&!c.max?'intento':'intentos'}`;
+  const pl=p=>`<div class="pl c${p} ${p?'r':''} ${V.phase==='play'&&V.turn===p?'on':''}"><span>${esc(V.names[p])}</span><small>${sub(p)}</small></div>`;
+  return `<div class="score">${pl(0)}<div class="pts num">${V.score[0]}–${V.score[1]}<small>Ronda ${V.round}</small></div>${pl(1)}</div>`;
+}
+function playView(){
+  const me=V.me,o=1-me,mine=V.turn===me&&!handoff,on=esc(V.names[o]);
+  const p=ui.tab==='me'?me:o,log=V.log[p],best={};
+  if(V.cfg.fb==='pos') V.log[me].forEach(e=>{if(e.t==='g')[...e.v].forEach((d,i)=>{const c=e.fb[i],r='xyg';if(best[d]===undefined||r.indexOf(c)>r.indexOf(best[d]))best[d]=c})});
+  V.log[me].forEach(e=>{if(e.t==='h')best[e.d]='g'});
+  const isNew=ui.tab==='me'&&V.log[me].length>ui.seen;ui.seen=V.log[me].length;
+  const msg=handoff?'Intento registrado':mine?(V.lastCall?'¡Última oportunidad para empatar!':'Tu turno'):(V.lastCall?`Última oportunidad de ${on}`:`Turno de ${on}`);
+  const empty=ui.tab==='me'?(V.cfg.fb==='count'?'Tus intentos aparecerán aquí. En verde, cuántos van en su posición; en amarillo, cuántos van en otra.':'Tus intentos aparecerán aquí. Verde: en su posición. Amarillo: está en otra. Gris: no está.'):`${on} todavía no ha intentado.`;
+  const head=`${netBar()}${scoreView()}
+  <div class="turn c${handoff?me:V.turn}" role="status"><span>${msg}</span><span id="clk" class="num"></span></div>
+  <div class="tabs" role="tablist"><button role="tab" data-act="tab" data-v="me" aria-selected="${ui.tab==='me'}">Mis intentos</button><button role="tab" data-act="tab" data-v="op" aria-selected="${ui.tab!=='me'}">Los de ${on}</button></div>
+  <div class="hist" id="hist">${log.length?log.map((e,i)=>rowView(e,i,isNew&&i===log.length-1)).join(''):`<p class="empty">${empty}</p>`}</div>`;
+  if(handoff) return head+`<button class="btn c${o}" data-act="pass">Pasar el teléfono a ${on}</button>`;
+  return head+`${inputView(false)}
+  <div class="tools"><button data-act="note" aria-pressed="${ui.note}">${ui.note?'Toca para tachar':'Tachar dígitos'}</button>${V.cfg.hint?`<button data-act="hint" ${V.hint?'':'disabled'}>Pedir pista</button>`:''}<button data-act="peek" aria-pressed="${ui.peek}">${ui.peek?`<span class="num">${V.mine}</span>`:'Mi número'}</button></div>
+  ${padView(best)}
+  <div class="row"><button class="btn alt" style="flex:1" data-act="del" ${ui.buf?'':'disabled'}>Borrar</button><button class="btn c${me}" style="flex:2" data-act="ok" ${mine&&online()&&ui.buf.length===V.cfg.digits?'':'disabled'}>${mine?'Probar':'Espera tu turno'}</button></div>
+  <div class="tools ${mode==='local'?'':'react'}">${mode==='local'?'':['❤️','😂','😱','🔥','😏'].map(e=>`<button data-act="emo" data-e="${e}" aria-label="Enviar ${e}">${e}</button>`).join('')}<button data-act="quit" style="font-size:14px">Salir</button></div>`;
+}
+function endView(){
+  const w=V.winner,match=V.phase==='match',me=V.me,loc=mode==='local';
+  const both=w<0&&[0,1].every(p=>V.log[p].some(e=>e.v===V.secrets[1-p]));
+  const title=w<0?(both?'¡Empate! Los dos acertaron':'Nadie lo descubrió'):loc?`¡${esc(V.names[w])} gana${match&&V.cfg.wins>1?' la partida':''}!`:w===me?(match&&V.cfg.wins>1?'¡Ganaste la partida!':'¡Ganaste!'):`${esc(V.names[w])} ganó${match&&V.cfg.wins>1?' la partida':''}`;
+  const block=p=>`<div class="card stack"><b style="color:var(--p${p})">El número de ${esc(V.names[p])}</b><div class="tiles">${[...V.secrets[p]].map(d=>tile(d)).join('')}</div><small class="soft">${esc(V.names[1-p])}: ${V.log[1-p].some(e=>e.v===V.secrets[p])?'lo descubrió en '+V.log[1-p].length+(V.log[1-p].length===1?' intento':' intentos'):'no lo descubrió'}</small></div>`;
+  const wait=!loc&&V.ready[me];
+  return `${netBar()}${scoreView()}<h2 class="push" style="font-size:34px" role="status">${title}</h2>
+  ${match&&V.cfg.prize?`<p class="prize"><b>La apuesta:</b> ${esc(V.cfg.prize)}</p>`:''}
+  ${block(0)}${block(1)}
+  <div class="stack push"><button class="btn ${w>=0?'c'+w:''}" data-act="next" ${wait?'disabled':''}>${wait?`Esperando a ${esc(V.names[1-me])}…`:match?'Jugar la revancha':'Siguiente ronda'}</button>
+  ${!loc&&V.ready[1-me]&&!wait?`<p class="soft" style="text-align:center">${esc(V.names[1-me])} quiere seguir jugando.</p>`:''}
+  <button class="link" data-act="quit">Salir</button></div>`;
+}
+let lastScreen='';
+function render(){
+  const f=document.activeElement,fid=f&&f.id,st=document.getElementById('hist'),keep=st?st.scrollTop:0;
+  const typed=fid&&f.tagName==='INPUT'?[f.selectionStart,f.value]:null;
+  $.innerHTML=screens[screen]();
+  const playing=screen==='game'&&!cover&&V.phase==='play';
+  $.className=playing?'fit':'';
+  const h=document.getElementById('hist');
+  if(h){const k=ui.tab+V.log.map(l=>l.length)+V.me;if(ui.hk!==k){h.scrollTop=h.scrollHeight;ui.hk=k}else h.scrollTop=keep}
+  if(typed){const n=document.getElementById(fid);if(n){n.value=typed[1];n.focus();try{n.setSelectionRange(typed[0],typed[0])}catch(e){}}}
+  const sc=screen+(V?V.phase+cover:'');if(sc!==lastScreen){scrollTo(0,0);lastScreen=sc}
+}
+let tt;function toast(m){document.querySelectorAll('.toast').forEach(e=>e.remove());const d=document.createElement('div');d.className='toast';d.textContent=m;document.getElementById('live').append(d);clearTimeout(tt);tt=setTimeout(()=>d.remove(),2600)}
+function fly(e){if(!['❤️','😂','😱','🔥','😏'].includes(e))return;const d=document.createElement('div');d.className='fly';d.textContent=e;document.body.append(d);setTimeout(()=>d.remove(),1800)}
+
+/* ============ Acciones ============ */
+function leave(){netStop();S=V=null;mode=null;cover=handoff=false;guestTok=null;joinErr='';room='';marksBy={};resetUi();screen='home';render()}
+const acts={
+  home:leave,
+  setup(b){mode=b.dataset.m;screen='setup';render()},
+  join(){mode='guest';screen='join';joinErr='';render()},
+  cfg(b){const v=b.dataset.v;cfg[b.dataset.k]=isNaN(v)?v:+v;savePrefs();render()},
+  tog(b){cfg[b.dataset.k]=!cfg[b.dataset.k];savePrefs();render()},
+  prize(){let p;do p=PRIZES[Math.floor(Math.random()*PRIZES.length)];while(p===cfg.prize);cfg.prize=p;savePrefs();document.getElementById('pz').value=p},
+  start(){
+    names=names.map(n=>n.trim());cfg.prize=cfg.prize.trim();savePrefs();
+    S=V=null;guestTok=null;marksBy={};resetUi();
+    if(mode==='host'){screen='lobby';host(true);render();return}
+    S=newMatch(Object.assign({},cfg),[names[0]||'Jugador 1',names[1]||'Jugador 2']);viewer=0;cover=true;handoff=false;sync();
+  },
+  async share(){
+    const url=location.href.split('#')[0]+'#'+room,text=`Te reto a Clave a dos. Sala ${room}`;
+    if(navigator.share){try{await navigator.share({title:'Clave a dos',text,url});}catch(e){}return}
+    try{await navigator.clipboard.writeText(text+': '+url);toast('Enlace copiado')}catch(e){prompt('Copia el enlace:',url)}
+  },
+  dojoin(){
+    room=room.trim().toUpperCase();names[0]=names[0].trim();savePrefs();
+    if(room.length!==5){joinErr='El código tiene 5 letras.';render();return}
+    joinErr='';ui.joining=true;V=null;render();guest();
+  },
+  resume(){
+    const s=store.get('clave-save');if(!s) return;
+    mode=s.mode;room=s.room||'';resetUi();
+    if(mode==='guest'){screen='join';ui.joining=true;render();guest();return}
+    S=s.S;guestTok=s.guestTok;S.deadline=null;S.paused=null;
+    if(mode==='local'){
+      viewer=S.phase==='play'?S.turn:S.phase==='secret'?(S.secrets[0]?1:0):0;cover=S.phase==='play'||S.phase==='secret';handoff=false;sync();
+    }else{if(S.phase==='play'&&S.cfg.timer)S.paused=S.cfg.timer*1000;host(false);sync()}
+  },
+  quit(){
+    const live=V&&(V.phase==='play'||V.phase==='secret');
+    if(live&&!confirm('¿Salir de la partida? Podrás continuarla desde el inicio.')) return;
+    if(!live) store.set('clave-save',null);
+    send({t:'bye'});const p=peer;peer=null;setTimeout(()=>{if(p)try{p.destroy()}catch(e){}},300);
+    if(location.hash)history.replaceState(null,'',location.pathname+location.search);
+    leave();
+  },
+  uncover(){cover=false;if(S.phase==='play')arm(S);sync()},
+  pass(){handoff=false;marksBy[viewer+'-'+S.round]=ui.marks;viewer=S.turn;cover=true;sync()},
+  key(b){
+    const d=b.dataset.d;
+    if(ui.note&&V.phase==='play'){ui.marks[d]=!ui.marks[d];render();return}
+    if(ui.buf.length>=V.cfg.digits) return;
+    if(!V.cfg.repeat&&ui.buf.includes(d)){toast('En esta partida no se repiten dígitos');return}
+    ui.buf+=d;render();
+  },
+  del(){ui.buf=ui.buf.slice(0,-1);render()},
+  rand(){ui.buf=randomSecret(V.cfg);ui.hide=false;render()},
+  hide(){ui.hide=!ui.hide;render()},
+  note(){ui.note=!ui.note;render()},
+  peek(){ui.peek=!ui.peek;render()},
+  tab(b){ui.tab=b.dataset.v;render()},
+  ok(){
+    const v=ui.buf;if(v.length<V.cfg.digits) return;
+    if(V.phase==='play'&&(V.turn!==V.me||handoff||!online())) return;
+    if(V.phase==='secret'&&mode==='guest'&&!linkUp){toast('Espera a que vuelva la conexión');return}
+    ui.buf='';ui.tab='me';play({t:V.phase==='play'?'guess':'secret',v});
+  },
+  hint(){if(confirm('La pista revela un dígito, pero gasta este turno. ¿La pides?')){ui.tab='me';play({t:'hint'})}},
+  next(){play({t:'next'})},
+  emo(b){send({t:'emo',e:b.dataset.e});fly(b.dataset.e)}
+};
+document.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(b&&!b.disabled)acts[b.dataset.act](b)});
+document.addEventListener('input',e=>{
+  const v=e.target.value;
+  if(e.target.id==='n0')names[0]=v;if(e.target.id==='n1')names[1]=v;if(e.target.id==='pz')cfg.prize=v;if(e.target.id==='rc')room=v.toUpperCase();
+  savePrefs();
+});
+document.addEventListener('keydown',e=>{
+  if(screen!=='game'||cover||handoff||!V||e.ctrlKey||e.metaKey||!(V.phase==='play'||V.phase==='secret'&&!V.mine)) return;
+  if(/^\d$/.test(e.key))acts.key({dataset:{d:e.key}});
+  else if(e.key==='Backspace')acts.del();
+  else if(e.key==='Enter'&&e.target.tagName!=='BUTTON')acts.ok();
+});
+const inv=location.hash.slice(1).toUpperCase();
+if(/^[A-Z]{5}$/.test(inv)){
+  const s=store.get('clave-save');
+  if(s&&s.mode==='guest'&&s.room===inv) acts.resume();
+  else{room=inv;mode='guest';screen='join';render()}
+}else render();
