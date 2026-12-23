@@ -12,7 +12,8 @@
 .turn>span:first-child{min-width:0}
 #clk{flex:none}
 .turn small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;font-weight:600;line-height:1.25}
-@media (max-height:740px){#app.fit{gap:8px}.fit .in .t{height:42px}.fit .pad button{min-height:43px}.fit .tools button{min-height:40px}.fit .btn{min-height:46px;padding:8px 14px}.fit .turn{padding:6px 14px}.fit .tabs button{min-height:36px}}
+@media (max-height:740px){#app.fit{gap:8px}.fit .in .t{height:42px}.fit .pad button{min-height:44px}.fit .btn{min-height:46px;padding:8px 14px}.fit .turn{padding:6px 14px}}
+@media (max-height:600px){#app.fit{gap:5px;padding-top:max(8px,env(safe-area-inset-top));padding-bottom:max(8px,env(safe-area-inset-bottom))}.fit .turn{padding:4px 14px}.fit .in .t{height:38px}}
 @media (prefers-color-scheme:dark){.res .g{color:#5fd39c}}
 
 .new .t.g{animation-name:acierto;animation-duration:.55s}
