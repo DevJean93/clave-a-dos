@@ -253,6 +253,7 @@ home(){
   <h1>Clave a dos</h1><p class="soft" style="margin-top:10px;font-size:18px">Cada quien esconde un número. Gana quien descubra primero el del otro.</p></div>
   <div class="stack">
     ${sv?'<button class="btn" data-act="resume">Continuar partida</button>':''}
+    <button class="btn alt" data-act="daily">${window.dailyLabel?dailyLabel():'Reto diario'}</button>
     <button class="btn c0" data-act="setup" data-m="host">Crear sala para dos teléfonos</button>
     <button class="btn c1" data-act="join">Unirme con un código</button>
     <button class="btn alt" data-act="setup" data-m="local">Dos jugadores en este teléfono</button>
