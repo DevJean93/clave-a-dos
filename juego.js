@@ -257,6 +257,7 @@ home(){
     <button class="btn c1" data-act="join">Unirme con un código</button>
     <button class="btn alt" data-act="setup" data-m="local">Dos jugadores en este teléfono</button>
     <button class="btn alt" data-act="setup" data-m="solo">Jugar solo contra el bot</button>
+    <button class="link" data-act="stats">Estadísticas e historial</button>
   </div>
   <details class="push"><summary>Cómo se juega</summary>
     <p>Los dos eligen un número secreto y se turnan para adivinar. Después de cada intento aparece qué tan cerca estuvo:</p>
