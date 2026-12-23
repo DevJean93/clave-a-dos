@@ -259,6 +259,25 @@ const REACTIONS={
 };
 const soundBtn=()=>`<button class="snd" data-act="snd" aria-label="Sonido" aria-pressed="${Sonido.on}">${Sonido.on?SOUND_ON:SOUND_OFF}</button>`;
 
+/* Resumen de las reglas elegidas, para no tener que abrir "Personalizar". */
+function rulesText(){
+  return [`${cfg.digits} dígitos`,cfg.max?`${cfg.max} intentos`:'intentos sin límite',cfg.fb==='count'&&'solo cantidades',cfg.timer&&`${cfg.timer} s por turno`,cfg.wins>1&&`a ${cfg.wins} rondas`].filter(Boolean).join(', ');
+}
+function rulesView(){
+  return `<div class="rules">
+    ${mode==='solo'?`<div class="opt"><b>Dificultad del bot</b><small>${{easy:'Olvida muchas de sus respuestas.',normal:'A veces se le escapa una respuesta.',hard:'Lo recuerda todo y elige el mejor intento.'}[cfg.level]}</small>${seg('level',[['easy','Fácil'],['normal','Normal'],['hard','Difícil']])}</div>`:''}
+    <div class="opt"><b>Dígitos del número</b>${seg('digits',[[3,3],[4,4],[5,5],[6,6]])}</div>
+    <div class="opt"><b>Intentos por jugador</b>${seg('max',[[6,6],[8,8],[10,10],[15,15],[0,'Sin límite']])}</div>
+    <div class="opt"><b>Respuesta a cada intento</b><small>${cfg.fb==='pos'?'Se ve cuál dígito acertó y cuál está en otra posición.':'Más difícil: solo se dice cuántos acertaron, no cuáles.'}</small>${seg('fb',[['pos','Por dígito'],['count','Solo cantidades']])}</div>
+    <div class="opt"><b>Tiempo por turno</b><small>Si se acaba, se pierde el turno.</small>${seg('timer',[[0,'Libre'],[30,'30 s'],[60,'60 s'],[120,'2 min']])}</div>
+    <div class="opt"><b>Rondas para ganar</b><small>Se turnan quién empieza.</small>${seg('wins',[[1,1],[2,2],[3,3]])}</div>
+    ${sw('repeat','Permitir dígitos repetidos','Por ejemplo, 77012.')}
+    ${sw('last','Última oportunidad','Si quien empezó acierta, el otro tiene un intento más para empatar.')}
+    ${sw('hint','Una pista por ronda','Revela un dígito en su posición, pero gasta el turno.')}
+    ${mode==='solo'?'':`<div class="opt"><label for="pz">Apuesta (opcional)</label><input type="text" id="pz" maxlength="70" autocomplete="off" value="${esc(cfg.prize)}" placeholder="Quien pierde…"><button class="link" data-act="prize">Sugerir una</button></div>`}
+  </div>`;
+}
+
 const screens={
 home(){
   const sv=store.get('clave-save');
@@ -266,12 +285,10 @@ home(){
   <h1>Clave a dos</h1><p class="soft" style="margin-top:10px;font-size:18px">Cada quien esconde un número. Gana quien descubra primero el del otro.</p></div>
   <div class="stack">
     ${sv?'<button class="btn" data-act="resume">Continuar partida</button>':''}
+    <button class="btn c0" data-act="quick">Partida rápida<small>Contra el bot, ${rulesText()}</small></button>
+    <button class="btn c1" data-act="pair">Jugar en pareja</button>
     <button class="btn alt" data-act="daily">${window.dailyLabel?dailyLabel():'Reto diario'}</button>
-    <button class="btn c0" data-act="setup" data-m="host">Crear sala para dos teléfonos</button>
-    <button class="btn c1" data-act="join">Unirme con un código</button>
-    <button class="btn alt" data-act="setup" data-m="local">Dos jugadores en este teléfono</button>
-    <button class="btn alt" data-act="setup" data-m="solo">Jugar solo contra el bot</button>
-    <button class="link" data-act="stats">Estadísticas e historial</button>
+    <div class="row"><button class="link grow" data-act="setup" data-m="solo" data-open="1">Personalizar</button><button class="link grow" data-act="stats">Estadísticas</button></div>
   </div>
   ${Instalar.view()}
   <details class="push"><summary>Cómo se juega</summary>
@@ -282,24 +299,24 @@ home(){
     <p>El número puede empezar con cero.</p>
   </details>`;
 },
+pair(){
+  return `<div class="row"><h2 class="grow">Jugar en pareja</h2><button class="link" data-act="home">Volver</button></div>
+  <div class="card stack"><div><b>Cada quien en su teléfono</b><p class="soft">Una persona crea la sala y la otra entra con el código.</p></div>
+    <button class="btn c0" data-act="setup" data-m="host">Crear sala</button>
+    <button class="btn c1" data-act="join">Unirme con un código</button></div>
+  <div class="card stack"><div><b>Los dos en este teléfono</b><p class="soft">Se lo pasan en cada turno. No necesita internet.</p></div>
+    <button class="btn alt" data-act="setup" data-m="local">Jugar en este teléfono</button></div>`;
+},
 setup(){
-  return `<div class="row"><h2 class="grow">Reglas de la partida</h2><button class="link" data-act="home">Volver</button></div>
+  return `<div class="row"><h2 class="grow">${{host:'Crear sala',local:'En este teléfono',solo:'Contra el bot'}[mode]}</h2><button class="link" data-act="${mode==='solo'?'home':'pair'}">Volver</button></div>
   <div class="card stack">
     <div><label for="n0">${mode==='local'?'Jugador 1':'Tu nombre'}</label><input type="text" id="n0" maxlength="14" autocomplete="off" value="${esc(names[0])}"></div>
     ${mode==='local'?`<div><label for="n1">Jugador 2</label><input type="text" id="n1" maxlength="14" autocomplete="off" value="${esc(names[1])}"></div>`:''}
   </div>
-  ${mode==='solo'?`<div class="card"><b>Dificultad del bot</b><small class="soft" style="display:block">${{easy:'Olvida muchas de sus respuestas.',normal:'A veces se le escapa una respuesta.',hard:'Lo recuerda todo y elige el mejor intento.'}[cfg.level]}</small>${seg('level',[['easy','Fácil'],['normal','Normal'],['hard','Difícil']])}</div>`:''}
   <div class="card">
-    <div class="opt"><b>Dígitos del número</b>${seg('digits',[[3,3],[4,4],[5,5],[6,6]])}</div>
-    <div class="opt"><b>Intentos por jugador</b>${seg('max',[[6,6],[8,8],[10,10],[15,15],[0,'Sin límite']])}</div>
-    <div class="opt"><b>Respuesta a cada intento</b><small>${cfg.fb==='pos'?'Se ve cuál dígito acertó y cuál está en otra posición.':'Más difícil: solo se dice cuántos acertaron, no cuáles.'}</small>${seg('fb',[['pos','Por dígito'],['count','Solo cantidades']])}</div>
-    <div class="opt"><b>Tiempo por turno</b><small>Si se acaba, se pierde el turno.</small>${seg('timer',[[0,'Libre'],[30,'30 s'],[60,'60 s'],[120,'2 min']])}</div>
-    <div class="opt"><b>Rondas para ganar</b><small>Se turnan quién empieza.</small>${seg('wins',[[1,1],[2,2],[3,3]])}</div>
-    ${sw('repeat','Permitir dígitos repetidos','Por ejemplo, 77012.')}
-    ${sw('last','Última oportunidad','Si quien empezó acierta, el otro tiene un intento más para empatar.')}
-    ${sw('hint','Una pista por ronda','Revela un dígito en su posición, pero gasta el turno.')}
+    <button class="more row" data-act="custom" aria-expanded="${!!ui.custom}"><span class="grow"><b>Personalizar</b><small>${rulesText()}${mode!=='solo'&&cfg.prize.trim()?`. Apuesta: ${esc(cfg.prize.trim())}`:''}</small></span>${icon('<path d="m6 9 6 6 6-6"/>')}</button>
+    ${ui.custom?rulesView():''}
   </div>
-  ${mode==='solo'?'':`<div class="card"><label for="pz">Apuesta (opcional)</label><input type="text" id="pz" maxlength="70" autocomplete="off" value="${esc(cfg.prize)}" placeholder="Quien pierde…"><button class="link" data-act="prize">Sugerir una</button></div>`}
   <button class="btn" data-act="start">${mode==='host'?'Crear sala':'Empezar'}</button>`;
 },
 lobby(){
@@ -369,14 +386,14 @@ function playView(){
   const empty=ui.tab==='me'?(V.cfg.fb==='count'?'Tus intentos aparecerán aquí. En verde, cuántos van en su posición; en amarillo, cuántos van en otra.':'Tus intentos aparecerán aquí. Verde: en su posición. Amarillo: está en otra. Gris: no está.'):`${on} todavía no ha intentado.`;
   const head=`${netBar()}${scoreView()}
   <div class="turn c${handoff?me:V.turn}" role="status"><span>${msg}</span><span id="clk" class="num"></span></div>
-  <div class="tabs" role="tablist"><button role="tab" data-act="tab" data-v="me" aria-selected="${ui.tab==='me'}">Mis intentos</button><button role="tab" data-act="tab" data-v="op" aria-selected="${ui.tab!=='me'}">Los de ${on}</button></div>
+  <div class="row bar"><div class="tabs grow" role="tablist"><button role="tab" data-act="tab" data-v="me" aria-selected="${ui.tab==='me'}">Mis intentos</button><button role="tab" data-act="tab" data-v="op" aria-selected="${ui.tab!=='me'}">Los de ${on}</button></div>${soundBtn()}</div>
   <div class="hist" id="hist">${log.length?log.map((e,i)=>rowView(e,i,isNew&&i===log.length-1)).join(''):`<p class="empty">${empty}</p>`}</div>`;
   if(handoff) return head+`<button class="btn c${o}" data-act="pass">Pasar el teléfono a ${on}</button>`;
   return head+`${inputView(false)}
   <div class="tools"><button data-act="note" aria-pressed="${ui.note}">${ui.note?'Toca para tachar':'Tachar dígitos'}</button>${V.cfg.hint?`<button data-act="hint" ${V.hint?'':'disabled'}>Pedir pista</button>`:''}<button data-act="peek" aria-pressed="${ui.peek}">${ui.peek?`<span class="num">${V.mine}</span>`:'Mi número'}</button></div>
   ${padView(best)}
   <div class="row"><button class="btn alt" style="flex:1" data-act="del" ${ui.buf?'':'disabled'}>Borrar</button><button class="btn c${me}" style="flex:2" data-act="ok" ${mine&&online()&&ui.buf.length===V.cfg.digits?'':'disabled'}>${mine?'Probar':'Espera tu turno'}</button></div>
-  <div class="tools">${!chat?'':Object.entries(REACTIONS).map(([e,[name,svg]])=>`<button data-act="emo" data-e="${e}" aria-label="Enviar ${name}">${svg}</button>`).join('')}${soundBtn()}<button data-act="quit" style="font-size:14px">Salir</button></div>`;
+  <div class="tools">${!chat?'':Object.entries(REACTIONS).map(([e,[name,svg]])=>`<button data-act="emo" data-e="${e}" aria-label="Enviar ${name}">${svg}</button>`).join('')}<button data-act="quit" style="font-size:14px">Salir</button></div>`;
 }
 function endView(){
   const w=V.winner,match=V.phase==='match',me=V.me,loc=mode==='local';
@@ -411,7 +428,14 @@ function fly(e,p){if(!Object.keys(REACTIONS).includes(e))return;Sonido.emo();con
 function leave(){netStop();clearTimeout(botTimer);S=V=null;mode=null;cover=handoff=false;guestTok=null;joinErr='';room='';marksBy={};resetUi();screen='home';render()}
 const acts={
   home:leave,
-  setup(b){if(b.dataset.m==='host'&&Instalar.blocked())return;mode=b.dataset.m;screen='setup';render()},
+  setup(b){if(b.dataset.m==='host'&&Instalar.blocked())return;mode=b.dataset.m;ui.custom=!!b.dataset.open;screen='setup';render()},
+  pair(){mode=null;screen='pair';render()},
+  custom(){ui.custom=!ui.custom;render()},
+  quick(){
+    const s=store.get('clave-save');
+    if(s&&!(s.S&&s.S.phase==='match')&&!confirm('Tienes una partida sin terminar. ¿Empezar otra?')) return;
+    mode='solo';acts.start();
+  },
   join(){if(Instalar.blocked())return;mode='guest';screen='join';joinErr='';render()},
   cfg(b){const v=b.dataset.v;cfg[b.dataset.k]=isNaN(v)?v:+v;savePrefs();render()},
   tog(b){cfg[b.dataset.k]=!cfg[b.dataset.k];savePrefs();render()},
@@ -448,7 +472,8 @@ const acts={
   quit(){
     const live=V&&(V.phase==='play'||V.phase==='secret');
     if(live&&!confirm('¿Salir de la partida? Podrás continuarla desde el inicio.')) return;
-    if(!live) store.set('clave-save',null);
+    // salir de «Unirme» o de la sala de espera no borra una partida guardada de otro tipo
+    if(!live&&(V||(store.get('clave-save')||{}).mode===mode)) store.set('clave-save',null);
     send({t:'bye'});const p=peer;peer=null;setTimeout(()=>{if(p)try{p.destroy()}catch(e){}},300);
     if(location.hash)history.replaceState(null,'',location.pathname+location.search);
     leave();
