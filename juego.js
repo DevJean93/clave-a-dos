@@ -258,6 +258,7 @@ home(){
     <button class="btn alt" data-act="setup" data-m="local">Dos jugadores en este teléfono</button>
     <button class="btn alt" data-act="setup" data-m="solo">Jugar solo contra el bot</button>
   </div>
+  ${Instalar.view()}
   <details class="push"><summary>Cómo se juega</summary>
     <p>Los dos eligen un número secreto y se turnan para adivinar. Después de cada intento aparece qué tan cerca estuvo:</p>
     <div class="leg">${tile(4,'g')}<span>El dígito está y en esa posición.</span></div>
@@ -394,15 +395,15 @@ function fly(e){if(!['❤️','😂','😱','🔥','😏'].includes(e))return;So
 function leave(){netStop();clearTimeout(botTimer);S=V=null;mode=null;cover=handoff=false;guestTok=null;joinErr='';room='';marksBy={};resetUi();screen='home';render()}
 const acts={
   home:leave,
-  setup(b){mode=b.dataset.m;screen='setup';render()},
-  join(){mode='guest';screen='join';joinErr='';render()},
+  setup(b){if(b.dataset.m==='host'&&Instalar.blocked())return;mode=b.dataset.m;screen='setup';render()},
+  join(){if(Instalar.blocked())return;mode='guest';screen='join';joinErr='';render()},
   cfg(b){const v=b.dataset.v;cfg[b.dataset.k]=isNaN(v)?v:+v;savePrefs();render()},
   tog(b){cfg[b.dataset.k]=!cfg[b.dataset.k];savePrefs();render()},
   prize(){let p;do p=PRIZES[Math.floor(Math.random()*PRIZES.length)];while(p===cfg.prize);cfg.prize=p;savePrefs();document.getElementById('pz').value=p},
   start(){
     names=names.map(n=>n.trim());cfg.prize=cfg.prize.trim();savePrefs();
     S=V=null;guestTok=null;marksBy={};resetUi();
-    if(mode==='host'){screen='lobby';host(true);render();return}
+    if(mode==='host'){if(Instalar.blocked())return;screen='lobby';host(true);render();return}
     if(mode==='solo'){S=newMatch(Object.assign({},cfg,{prize:''}),[names[0]||'Jugador',BOT_NAME]);sync();return}
     S=newMatch(Object.assign({},cfg),[names[0]||'Jugador 1',names[1]||'Jugador 2']);viewer=0;cover=true;handoff=false;sync();
   },
@@ -412,12 +413,14 @@ const acts={
     try{await navigator.clipboard.writeText(text+': '+url);toast('Enlace copiado')}catch(e){prompt('Copia el enlace:',url)}
   },
   dojoin(){
+    if(Instalar.blocked()) return;
     room=room.trim().toUpperCase();names[0]=names[0].trim();savePrefs();
     if(room.length!==5){joinErr='El código tiene 5 letras.';render();return}
     joinErr='';ui.joining=true;V=null;render();guest();
   },
   resume(){
     const s=store.get('clave-save');if(!s) return;
+    if((s.mode==='host'||s.mode==='guest')&&Instalar.blocked()) return;
     mode=s.mode;room=s.room||'';resetUi();
     if(mode==='guest'){screen='join';ui.joining=true;render();guest();return}
     S=s.S;guestTok=s.guestTok;S.deadline=null;S.paused=null;
@@ -436,6 +439,7 @@ const acts={
   },
   uncover(){cover=false;if(S.phase==='play')arm(S);sync()},
   pass(){handoff=false;marksBy[viewer+'-'+S.round]=ui.marks;viewer=S.turn;cover=true;sync()},
+  install(){Instalar.start()},
   snd(){Sonido.toggle();render()},
   key(b){
     const d=b.dataset.d;
@@ -475,6 +479,6 @@ document.addEventListener('keydown',e=>{
 const inv=location.hash.slice(1).toUpperCase();
 if(/^[A-Z]{5}$/.test(inv)){
   const s=store.get('clave-save');
-  if(s&&s.mode==='guest'&&s.room===inv) acts.resume();
+  if(s&&s.mode==='guest'&&s.room===inv){render();acts.resume()}
   else{room=inv;mode='guest';screen='join';render()}
 }else render();
