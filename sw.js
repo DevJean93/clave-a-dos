@@ -43,7 +43,7 @@ self.addEventListener('activate',e=>e.waitUntil((async()=>{
 
 async function newest(req,key,e){
   const cache=await caches.open(CACHE);
-  const net=fetch(req.mode==='navigate'?req:new Request(req,{cache:'no-cache'})).then(async r=>{
+  const net=fetch(new Request(req,{cache:'no-cache'})).then(async r=>{
     if(r.ok&&!r.redirected) await cache.put(key,r.clone());
     return r;
   });
