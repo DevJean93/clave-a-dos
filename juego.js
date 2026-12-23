@@ -1,6 +1,6 @@
 'use strict';
 /* ============ Motor del juego (no toca la pantalla) ============ */
-const DEF={digits:5,max:10,repeat:true,fb:'pos',last:true,hint:true,timer:0,wins:1,prize:''};
+const DEF={digits:5,max:10,repeat:true,fb:'pos',last:true,hint:true,timer:0,wins:1,prize:'',level:'normal'};
 const PRIZES=['Quien pierde prepara el desayuno','Quien pierde da un masaje de 10 minutos','Quien gana elige la película','Quien pierde invita el postre','Quien pierde lava los platos','Quien gana elige la próxima cita'];
 
 function feedback(secret,guess){
@@ -88,8 +88,8 @@ const store={get(k){try{return JSON.parse(localStorage.getItem(k))}catch(e){retu
 const prefs=store.get('clave-prefs')||{};
 let cfg=Object.assign({},DEF,prefs.cfg);
 let names=prefs.names||['',''];
-let screen='home',mode=null;      // mode: local | host | guest
-let S=null,V=null;                // S solo existe en local y en quien crea la sala
+let screen='home',mode=null;      // mode: local | host | guest | solo
+let S=null,V=null;                // S no existe en quien entra a una sala ajena
 let ui={},viewer=0,cover=false,handoff=false,clockEnd=null;
 let room='',tok=prefs.tok||Math.random().toString(36).slice(2),guestTok=null,joinErr='';
 const savePrefs=()=>store.set('clave-prefs',{cfg,names,tok});savePrefs();
@@ -100,9 +100,17 @@ function persist(){
   else if(S) store.set('clave-save',{mode,room,S,guestTok,viewer});
 }
 function sync(){ // después de cualquier cambio en S
+  if(mode==='solo'&&S.phase==='secret'&&!S.secrets[1]) act(S,1,{t:'secret',v:randomSecret(S.cfg)});
   persist();
   if(mode==='host') send({t:'state',v:viewOf(S,1)});
   setView(viewOf(S,mode==='local'?viewer:0));
+  if(mode==='solo') botPlay();
+}
+let botTimer=null;
+function botPlay(){ // espera un poco para que se alcance a leer el resultado propio
+  clearTimeout(botTimer);
+  if(S.phase!=='play'||S.turn!==1) return;
+  botTimer=setTimeout(()=>apply(1,{t:'guess',v:botGuess(viewOf(S,1),S.cfg.level)}),1900+Math.random()*900);
 }
 function setView(v){
   const key=x=>x&&x.phase+x.round;
@@ -110,6 +118,7 @@ function setView(v){
   if(!V||key(V)!==key(v)||V.me!==v.me){const m=V&&V.me===v.me&&V.round===v.round?ui.marks:(marksBy[v.me+'-'+v.round]||{});resetUi();ui.marks=m;ui.seen=v.log[v.me].length}
   V=v;clockEnd=v.left!=null&&online()?Date.now()+v.left:null;
   screen='game';
+  Sonido.change(before,v,mode==='local');
   if(before&&before.phase==='play'&&v.phase==='play'&&before.turn!==v.turn&&v.turn===v.me&&mode!=='local'){ui.tab='me';if(navigator.vibrate)navigator.vibrate(60)}
   render();
 }
@@ -127,16 +136,18 @@ function apply(p,a){
     else if(a.t==='next'){act(S,1-p,{t:'next'});viewer=0;cover=true;marksBy={}}
     else if(S.phase==='play'){handoff=true}
   }else{
+    if(mode==='solo'&&a.t==='next') act(S,1,{t:'next'});
     if(S.phase==='play') arm(S);
     if(phase!==S.phase&&S.phase==='secret') marksBy={};
-    if(!linkUp) pause();
+    if(!online()) pause();
   }
   sync();
 }
 function pause(){if(S&&S.deadline){S.paused=Math.max(0,S.deadline-Date.now());S.deadline=null}}
 function unpause(){if(S&&S.paused!=null){S.deadline=Date.now()+S.paused;S.paused=null}}
-const online=()=>mode==='local'||linkUp;
+const online=()=>mode==='local'||mode==='solo'||linkUp;
 
+let lastTick=null;
 setInterval(()=>{
   if(S&&S.phase==='play'&&S.deadline&&Date.now()>=S.deadline){
     const p=S.turn;S.deadline=null;toast(`Se acabó el tiempo de ${S.names[p]}`);
@@ -144,7 +155,9 @@ setInterval(()=>{
     apply(p,{t:'skip'});
   }
   const c=document.getElementById('clk');
-  if(c){const s=clockEnd?Math.max(0,Math.ceil((clockEnd-Date.now())/1000)):null;c.textContent=s===null?'':s+' s';c.parentNode.classList.toggle('low',s!==null&&s<=10)}
+  if(c){const s=clockEnd?Math.max(0,Math.ceil((clockEnd-Date.now())/1000)):null;
+    if(s!==lastTick){lastTick=s;if(s&&s<=5&&V.turn===V.me)Sonido.tick()}
+    c.textContent=s===null?'':s+' s';c.parentNode.classList.toggle('low',s!==null&&s<=10)}
 },250);
 
 /* ============ Conexión entre teléfonos (PeerJS / WebRTC) ============ */
@@ -231,16 +244,19 @@ const tile=(d,c='')=>`<span class="t ${c}">${d}</span>`;
 const seg=(k,opts)=>`<div class="seg" role="group">${opts.map(([v,l])=>`<button data-act="cfg" data-k="${k}" data-v="${v}" aria-pressed="${String(cfg[k])===String(v)}">${l}</button>`).join('')}</div>`;
 const sw=(k,t,d)=>`<div class="opt row"><div class="grow"><b>${t}</b><small>${d}</small></div><button class="sw" role="switch" aria-label="${t}" aria-checked="${cfg[k]}" data-act="tog" data-k="${k}"></button></div>`;
 
+const soundBtn=()=>`<button class="snd" data-act="snd" aria-label="Sonido" aria-pressed="${Sonido.on}">${Sonido.on?'🔊':'🔇'}</button>`;
+
 const screens={
 home(){
   const sv=store.get('clave-save');
-  return `<div class="push"><div class="hero" aria-hidden="true">${tile(4,'g')}${tile(0,'x')}${tile(7,'y')}${tile(2,'g')}${tile(9,'x')}</div>
+  return `<div class="row"><span class="grow"></span>${soundBtn()}</div><div class="push"><div class="hero" aria-hidden="true">${tile(4,'g')}${tile(0,'x')}${tile(7,'y')}${tile(2,'g')}${tile(9,'x')}</div>
   <h1>Clave a dos</h1><p class="soft" style="margin-top:10px;font-size:18px">Cada quien esconde un número. Gana quien descubra primero el del otro.</p></div>
   <div class="stack">
     ${sv?'<button class="btn" data-act="resume">Continuar partida</button>':''}
     <button class="btn c0" data-act="setup" data-m="host">Crear sala para dos teléfonos</button>
     <button class="btn c1" data-act="join">Unirme con un código</button>
-    <button class="btn alt" data-act="setup" data-m="local">Jugar en este teléfono</button>
+    <button class="btn alt" data-act="setup" data-m="local">Dos jugadores en este teléfono</button>
+    <button class="btn alt" data-act="setup" data-m="solo">Jugar solo contra el bot</button>
   </div>
   <details class="push"><summary>Cómo se juega</summary>
     <p>Los dos eligen un número secreto y se turnan para adivinar. Después de cada intento aparece qué tan cerca estuvo:</p>
@@ -253,9 +269,10 @@ home(){
 setup(){
   return `<div class="row"><h2 class="grow">Reglas de la partida</h2><button class="link" data-act="home">Volver</button></div>
   <div class="card stack">
-    <div><label for="n0">${mode==='host'?'Tu nombre':'Jugador 1'}</label><input type="text" id="n0" maxlength="14" autocomplete="off" value="${esc(names[0])}"></div>
+    <div><label for="n0">${mode==='local'?'Jugador 1':'Tu nombre'}</label><input type="text" id="n0" maxlength="14" autocomplete="off" value="${esc(names[0])}"></div>
     ${mode==='local'?`<div><label for="n1">Jugador 2</label><input type="text" id="n1" maxlength="14" autocomplete="off" value="${esc(names[1])}"></div>`:''}
   </div>
+  ${mode==='solo'?`<div class="card"><b>Dificultad del bot</b><small class="soft" style="display:block">${{easy:'Olvida muchas de sus respuestas.',normal:'A veces se le escapa una respuesta.',hard:'Lo recuerda todo y elige el mejor intento.'}[cfg.level]}</small>${seg('level',[['easy','Fácil'],['normal','Normal'],['hard','Difícil']])}</div>`:''}
   <div class="card">
     <div class="opt"><b>Dígitos del número</b>${seg('digits',[[3,3],[4,4],[5,5],[6,6]])}</div>
     <div class="opt"><b>Intentos por jugador</b>${seg('max',[[6,6],[8,8],[10,10],[15,15],[0,'Sin límite']])}</div>
@@ -266,7 +283,7 @@ setup(){
     ${sw('last','Última oportunidad','Si quien empezó acierta, el otro tiene un intento más para empatar.')}
     ${sw('hint','Una pista por ronda','Revela un dígito en su posición, pero gasta el turno.')}
   </div>
-  <div class="card"><label for="pz">Apuesta (opcional)</label><input type="text" id="pz" maxlength="70" autocomplete="off" value="${esc(cfg.prize)}" placeholder="Quien pierde…"><button class="link" data-act="prize">Sugerir una</button></div>
+  ${mode==='solo'?'':`<div class="card"><label for="pz">Apuesta (opcional)</label><input type="text" id="pz" maxlength="70" autocomplete="off" value="${esc(cfg.prize)}" placeholder="Quien pierde…"><button class="link" data-act="prize">Sugerir una</button></div>`}
   <button class="btn" data-act="start">${mode==='host'?'Crear sala':'Empezar'}</button>`;
 },
 lobby(){
@@ -295,7 +312,7 @@ function coverView(){
   const n=esc(V.names[viewer]),sec=S.phase==='secret';
   return `<div class="cover c${viewer}"><h1>Turno de ${n}</h1><p style="font-size:18px">${sec?'Vas a escribir tu número secreto.':'Vas a ver tus intentos.'} Que ${esc(V.names[1-viewer])} no mire la pantalla.</p><button class="btn" data-act="uncover">Soy ${n}</button></div>`;
 }
-const netBar=()=>mode!=='local'&&!linkUp?'<div class="net" role="status">Se perdió la conexión con tu pareja. Reconectando…</div>':'';
+const netBar=()=>!online()?'<div class="net" role="status">Se perdió la conexión con tu pareja. Reconectando…</div>':'';
 function padView(best={}){
   return `<div class="pad">${[1,2,3,4,5,6,7,8,9,0].map(d=>`<button data-act="key" data-d="${d}" class="${best[d]||''} ${ui.marks[d]?'mark':''}" aria-label="${d}${ui.marks[d]?', descartado':''}">${d}</button>`).join('')}</div>`;
 }
@@ -305,7 +322,7 @@ function inputView(hide){
 }
 function secretView(){
   if(V.mine) return `${netBar()}<div class="push"><h2>Tu número está guardado</h2><p class="soft" style="margin-top:8px">Esperando a que ${esc(V.names[1-V.me])} elija el suyo.</p></div><div class="in">${[...V.mine].map(d=>tile(d)).join('')}</div><button class="link push" data-act="quit">Salir de la partida</button>`;
-  return `${netBar()}<div class="row"><h2 class="grow">Elige tu número secreto</h2><button class="link" data-act="quit">Salir</button></div>
+  return `${netBar()}<div class="row"><h2 class="grow">Elige tu número secreto</h2>${soundBtn()}<button class="link" data-act="quit">Salir</button></div>
   <p class="soft">${V.cfg.digits} dígitos${V.cfg.repeat?', se pueden repetir':', sin repetir'}. ${esc(V.names[1-V.me])} intentará adivinarlo${V.cfg.max?` en ${V.cfg.max} intentos`:''}.</p>
   ${V.cfg.prize?`<p class="prize">${esc(V.cfg.prize)}</p>`:''}
   <div class="push">${inputView(ui.hide)}</div>
@@ -326,12 +343,13 @@ function scoreView(){
   return `<div class="score">${pl(0)}<div class="pts num">${V.score[0]}–${V.score[1]}<small>Ronda ${V.round}</small></div>${pl(1)}</div>`;
 }
 function playView(){
+  const chat=mode==='host'||mode==='guest';
   const me=V.me,o=1-me,mine=V.turn===me&&!handoff,on=esc(V.names[o]);
   const p=ui.tab==='me'?me:o,log=V.log[p],best={};
   if(V.cfg.fb==='pos') V.log[me].forEach(e=>{if(e.t==='g')[...e.v].forEach((d,i)=>{const c=e.fb[i],r='xyg';if(best[d]===undefined||r.indexOf(c)>r.indexOf(best[d]))best[d]=c})});
   V.log[me].forEach(e=>{if(e.t==='h')best[e.d]='g'});
   const isNew=ui.tab==='me'&&V.log[me].length>ui.seen;ui.seen=V.log[me].length;
-  const msg=handoff?'Intento registrado':mine?(V.lastCall?'¡Última oportunidad para empatar!':'Tu turno'):(V.lastCall?`Última oportunidad de ${on}`:`Turno de ${on}`);
+  const msg=handoff?'Intento registrado':mine?(V.lastCall?'¡Última oportunidad para empatar!':'Tu turno'):(V.lastCall?`Última oportunidad de ${on}`:mode==='solo'?`${on} está pensando…`:`Turno de ${on}`);
   const empty=ui.tab==='me'?(V.cfg.fb==='count'?'Tus intentos aparecerán aquí. En verde, cuántos van en su posición; en amarillo, cuántos van en otra.':'Tus intentos aparecerán aquí. Verde: en su posición. Amarillo: está en otra. Gris: no está.'):`${on} todavía no ha intentado.`;
   const head=`${netBar()}${scoreView()}
   <div class="turn c${handoff?me:V.turn}" role="status"><span>${msg}</span><span id="clk" class="num"></span></div>
@@ -342,7 +360,7 @@ function playView(){
   <div class="tools"><button data-act="note" aria-pressed="${ui.note}">${ui.note?'Toca para tachar':'Tachar dígitos'}</button>${V.cfg.hint?`<button data-act="hint" ${V.hint?'':'disabled'}>Pedir pista</button>`:''}<button data-act="peek" aria-pressed="${ui.peek}">${ui.peek?`<span class="num">${V.mine}</span>`:'Mi número'}</button></div>
   ${padView(best)}
   <div class="row"><button class="btn alt" style="flex:1" data-act="del" ${ui.buf?'':'disabled'}>Borrar</button><button class="btn c${me}" style="flex:2" data-act="ok" ${mine&&online()&&ui.buf.length===V.cfg.digits?'':'disabled'}>${mine?'Probar':'Espera tu turno'}</button></div>
-  <div class="tools ${mode==='local'?'':'react'}">${mode==='local'?'':['❤️','😂','😱','🔥','😏'].map(e=>`<button data-act="emo" data-e="${e}" aria-label="Enviar ${e}">${e}</button>`).join('')}<button data-act="quit" style="font-size:14px">Salir</button></div>`;
+  <div class="tools ${chat?'react':''}">${!chat?'':['❤️','😂','😱','🔥','😏'].map(e=>`<button data-act="emo" data-e="${e}" aria-label="Enviar ${e}">${e}</button>`).join('')}${soundBtn()}<button data-act="quit" style="font-size:14px">Salir</button></div>`;
 }
 function endView(){
   const w=V.winner,match=V.phase==='match',me=V.me,loc=mode==='local';
@@ -370,10 +388,10 @@ function render(){
   const sc=screen+(V?V.phase+cover:'');if(sc!==lastScreen){scrollTo(0,0);lastScreen=sc}
 }
 let tt;function toast(m){document.querySelectorAll('.toast').forEach(e=>e.remove());const d=document.createElement('div');d.className='toast';d.textContent=m;document.getElementById('live').append(d);clearTimeout(tt);tt=setTimeout(()=>d.remove(),2600)}
-function fly(e){if(!['❤️','😂','😱','🔥','😏'].includes(e))return;const d=document.createElement('div');d.className='fly';d.textContent=e;document.body.append(d);setTimeout(()=>d.remove(),1800)}
+function fly(e){if(!['❤️','😂','😱','🔥','😏'].includes(e))return;Sonido.emo();const d=document.createElement('div');d.className='fly';d.textContent=e;document.body.append(d);setTimeout(()=>d.remove(),1800)}
 
 /* ============ Acciones ============ */
-function leave(){netStop();S=V=null;mode=null;cover=handoff=false;guestTok=null;joinErr='';room='';marksBy={};resetUi();screen='home';render()}
+function leave(){netStop();clearTimeout(botTimer);S=V=null;mode=null;cover=handoff=false;guestTok=null;joinErr='';room='';marksBy={};resetUi();screen='home';render()}
 const acts={
   home:leave,
   setup(b){mode=b.dataset.m;screen='setup';render()},
@@ -385,6 +403,7 @@ const acts={
     names=names.map(n=>n.trim());cfg.prize=cfg.prize.trim();savePrefs();
     S=V=null;guestTok=null;marksBy={};resetUi();
     if(mode==='host'){screen='lobby';host(true);render();return}
+    if(mode==='solo'){S=newMatch(Object.assign({},cfg,{prize:''}),[names[0]||'Jugador',BOT_NAME]);sync();return}
     S=newMatch(Object.assign({},cfg),[names[0]||'Jugador 1',names[1]||'Jugador 2']);viewer=0;cover=true;handoff=false;sync();
   },
   async share(){
@@ -404,7 +423,8 @@ const acts={
     S=s.S;guestTok=s.guestTok;S.deadline=null;S.paused=null;
     if(mode==='local'){
       viewer=S.phase==='play'?S.turn:S.phase==='secret'?(S.secrets[0]?1:0):0;cover=S.phase==='play'||S.phase==='secret';handoff=false;sync();
-    }else{if(S.phase==='play'&&S.cfg.timer)S.paused=S.cfg.timer*1000;host(false);sync()}
+    }else if(mode==='solo'){arm(S);sync()}
+    else{if(S.phase==='play'&&S.cfg.timer)S.paused=S.cfg.timer*1000;host(false);sync()}
   },
   quit(){
     const live=V&&(V.phase==='play'||V.phase==='secret');
@@ -416,14 +436,15 @@ const acts={
   },
   uncover(){cover=false;if(S.phase==='play')arm(S);sync()},
   pass(){handoff=false;marksBy[viewer+'-'+S.round]=ui.marks;viewer=S.turn;cover=true;sync()},
+  snd(){Sonido.toggle();render()},
   key(b){
     const d=b.dataset.d;
-    if(ui.note&&V.phase==='play'){ui.marks[d]=!ui.marks[d];render();return}
+    if(ui.note&&V.phase==='play'){ui.marks[d]=!ui.marks[d];Sonido.tap();render();return}
     if(ui.buf.length>=V.cfg.digits) return;
-    if(!V.cfg.repeat&&ui.buf.includes(d)){toast('En esta partida no se repiten dígitos');return}
-    ui.buf+=d;render();
+    if(!V.cfg.repeat&&ui.buf.includes(d)){Sonido.no();toast('En esta partida no se repiten dígitos');return}
+    ui.buf+=d;Sonido.key(+d);render();
   },
-  del(){ui.buf=ui.buf.slice(0,-1);render()},
+  del(){if(ui.buf)Sonido.del();ui.buf=ui.buf.slice(0,-1);render()},
   rand(){ui.buf=randomSecret(V.cfg);ui.hide=false;render()},
   hide(){ui.hide=!ui.hide;render()},
   note(){ui.note=!ui.note;render()},
@@ -439,7 +460,7 @@ const acts={
   next(){play({t:'next'})},
   emo(b){send({t:'emo',e:b.dataset.e});fly(b.dataset.e)}
 };
-document.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(b&&!b.disabled)acts[b.dataset.act](b)});
+document.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(!b||b.disabled)return;const a=b.dataset.act;if(!['key','del','ok','emo','snd','hint'].includes(a))Sonido.tap();acts[a](b)});
 document.addEventListener('input',e=>{
   const v=e.target.value;
   if(e.target.id==='n0')names[0]=v;if(e.target.id==='n1')names[1]=v;if(e.target.id==='pz')cfg.prize=v;if(e.target.id==='rc')room=v.toUpperCase();
