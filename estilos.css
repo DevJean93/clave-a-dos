@@ -89,6 +89,7 @@ label{font-weight:700;display:block;margin-bottom:6px}
 .tools{display:flex;gap:6px}
 .tools button{flex:1;min-height:44px;border-radius:10px;font-size:14px;font-weight:700;background:var(--card);padding:0 6px}
 .tools button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.snd{min-width:44px;min-height:44px;font-size:20px}
 .react button{font-size:20px}
 .cover{flex:1;display:flex;flex-direction:column;justify-content:center;gap:16px;color:#fff;margin:-16px;padding:32px 24px}
 .cover.c0{background:var(--p0)}.cover.c1{background:var(--p1)}
