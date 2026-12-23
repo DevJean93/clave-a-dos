@@ -297,6 +297,7 @@ home(){
     <div class="leg">${tile(7,'y')}<span>El dígito está, pero en otra posición.</span></div>
     <div class="leg">${tile(0,'x')}<span>El dígito no está, o ya no quedan más iguales.</span></div>
     <p>El número puede empezar con cero.</p>
+    <button class="btn alt" data-act="tutor">Practicar con una ronda guiada</button>
   </details>`;
 },
 pair(){
@@ -334,6 +335,7 @@ join(){
   </div>
   ${joinErr?`<p class="net" role="status">${joinErr}</p>`:ui.joining?'<p class="soft" role="status">Conectando…</p>':''}
   <button class="btn c1" data-act="dojoin" ${ui.joining&&!joinErr?'disabled':''}>Entrar</button>
+  ${ui.joining?'':'<button class="link" data-act="tutor">¿Primera vez? Aprende en un minuto</button>'}
   <button class="link push" data-act="quit">Volver</button>`;
 },
 game(){

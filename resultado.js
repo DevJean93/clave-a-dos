@@ -56,7 +56,11 @@ function celebrate(){
   const id=[V.round,V.score,V.log.map(l=>l.length)].join('-');
   if(seen.end===id){$.querySelectorAll('.tiles.new').forEach(b=>b.classList.remove('new'));return}
   seen.end=id;$.querySelector('h2').classList.add('big');
-  if(calm||V.winner<0||(mode!=='local'&&V.winner!==V.me)) return;
+  if(V.winner<0||(mode!=='local'&&V.winner!==V.me)) return;
+  confetti();
+}
+function confetti(){
+  if(calm) return;
   for(let i=0;i<50;i++){
     const d=document.createElement('i'),t=1.8+Math.random()*1.6;
     d.className='papel';
