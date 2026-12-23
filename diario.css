@@ -5,5 +5,5 @@
 .board .tiles{height:100%}
 .board .t{height:100%}
 .center{text-align:center}
-@media (max-height:740px){.diario{gap:7px}.diario .in .t{height:42px}.diario .pad button{min-height:43px}.diario .btn{min-height:46px;padding:8px 14px}}
+@media (max-height:740px){.diario{gap:7px}.diario .in .t{height:42px}.diario .pad button{min-height:44px}.diario .btn{min-height:46px;padding:8px 14px}}
 @media (max-height:600px){.board{gap:3px}.board .h{min-height:23px}.board .t{font-size:16px}.diario .say small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
