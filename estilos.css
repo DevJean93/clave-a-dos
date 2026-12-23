@@ -92,6 +92,12 @@ label{font-weight:700;display:block;margin-bottom:6px}
 .pad .g{background:var(--ok);color:#fff;box-shadow:none}.pad .y{background:var(--mid);color:var(--midink);box-shadow:none}
 .pad .x{background:transparent;color:var(--soft);opacity:.6}
 .pad .mark::after{content:"";position:absolute;left:22%;right:22%;top:50%;height:3px;border-radius:2px;background:currentColor;transform:rotate(-20deg)}
+/* teclado de letras: 10 por fila, así que ocupa casi todo el ancho */
+.pad.abc{display:flex;flex-direction:column;margin:0 -10px}
+.pad.abc>div{display:flex;gap:4px;justify-content:center}
+.pad.abc button{flex:0 1 calc(10% - 3.6px);min-width:0;padding:0;font-size:19px}
+@media (max-height:600px){.fit .pad.abc{gap:4px}.fit .pad.abc button{min-height:38px}.fit .hist:has(~.abc){min-height:48px}}
+.kind .seg{margin-top:0;background:var(--card)}
 .tools{display:flex;gap:6px}
 .tools button{flex:1;min-width:44px;min-height:44px;border-radius:10px;font-size:14px;font-weight:700;background:var(--card);padding:0 6px}
 .tools button[aria-pressed=true]{background:var(--ink);color:var(--bg)}

@@ -34,6 +34,14 @@ function botCandidates(cfg,clues,used){
   })(0);
   return out;
 }
+/* Con palabras: primero las conocidas que siguen siendo posibles; si no queda ninguna, el resto de la lista. */
+function botWords(cfg,clues,used){
+  const key=f=>cfg.fb==='count'?[...f].sort().join(''):f;
+  const checks=clues.map(e=>({v:e.v,fb:e.fb?key(e.fb):key('g'.repeat(e.g)+'y'.repeat(e.y)+'x'.repeat(e.v.length-e.g-e.y))}));
+  const fits=w=>!used.has(w)&&checks.every(c=>key(feedback(w,c.v))===c.fb);
+  const known=WORDS_COMMON[cfg.digits].filter(fits);
+  return known.length?known:wordList(cfg.digits).filter(fits);
+}
 const botPick=a=>a[Math.floor(Math.random()*a.length)];
 function botSample(a,n){return a.length<=n?a:Array.from({length:n},()=>botPick(a))}
 /* De varias opciones posibles, la que deja menos números por descartar. */
@@ -54,6 +62,7 @@ function botGuess(view,level){
   const clues=mine.filter(()=>Math.random()<memory);
   const used=new Set(mine.map(e=>e.v));
   if(!clues.length){let v;do v=randomSecret(view.cfg);while(used.has(v));return v}
-  const all=botCandidates(view.cfg,clues,used);
+  const all=(isWord(view.cfg)?botWords:botCandidates)(view.cfg,clues,used);
+  if(!all.length) return randomSecret(view.cfg);
   return level==='hard'?botBest(view.cfg,all):botPick(all);
 }

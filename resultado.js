@@ -10,21 +10,21 @@ function countOf(e){
   const y=e.fb?[...e.fb].filter(c=>c==='y').length:e.y;
   return {g,y,x:e.v.length-g-y,n:e.v.length};
 }
-function detail({g,y,x},full=true){
-  if(!g&&!y) return 'ningún dígito está';
+function detail({g,y,x},full=true,word=false){
+  if(!g&&!y) return word?'ninguna letra está':'ningún dígito está';
   const parts=[];
-  if(g) parts.push(plural(g,'correcto','correctos'));
+  if(g) parts.push(word?plural(g,'correcta','correctas'):plural(g,'correcto','correctos'));
   if(y) parts.push(`${y} en otro lugar`);
   if(x&&full) parts.push(plural(x,'no está','no están'));
   return parts.join(', ');
 }
-function verdict({g,y,n}){
-  if(g===n) return ['good','¡Lo descubriste!'];
-  if(g+y===0) return ['','Ninguno de esos dígitos está'];
-  if(g+y===n) return ['near','¡Tienes todos los dígitos! Falta ordenarlos'];
-  if(g===n-1) return ['good','¡Casi! Te falta uno'];
+function verdict({g,y,n},word=false){
+  if(g===n) return ['good',word?'¡La descubriste!':'¡Lo descubriste!'];
+  if(g+y===0) return ['',word?'Ninguna de esas letras está':'Ninguno de esos dígitos está'];
+  if(g+y===n) return ['near',word?'¡Tienes todas las letras! Falta ordenarlas':'¡Tienes todos los dígitos! Falta ordenarlos'];
+  if(g===n-1) return ['good',word?'¡Casi! Te falta una':'¡Casi! Te falta uno'];
   if(g>0) return ['good','¡Vas bien!'];
-  return ['near','Hay dígitos buenos, pero en otro lugar'];
+  return ['near',word?'Hay letras buenas, pero en otro lugar':'Hay dígitos buenos, pero en otro lugar'];
 }
 function el(cls,html){const d=document.createElement('div');d.className=cls;d.innerHTML=html;return d}
 
@@ -33,14 +33,14 @@ function explainLast(hist){
   if(!e||e.t!=='g') return;
   const id=[V.round,p,log.length].join('-'),anim=mine&&seen.row!==id&&hist.lastElementChild.classList.contains('new')?' anim':'';
   if(mine) seen.row=id;
-  if(e.fb) hist.append(el('res'+anim,[...e.fb].map(c=>`<span class="${c}">${LABEL[c]}</span>`).join('')));
-  const c=countOf(e),[tone,title]=verdict(c);
-  hist.append(el('say '+tone+anim,`<b>${mine?title:'Así le fue a '+esc(V.names[p])}</b>${mine&&!c.g&&!c.y?'':`<small>${detail(c)}</small>`}`));
+  if(e.fb) hist.append(el('res'+anim,[...e.fb].map(c=>`<span class="${c}">${c==='g'&&isWord(V.cfg)?'Correcta':LABEL[c]}</span>`).join('')));
+  const c=countOf(e),word=isWord(V.cfg),[tone,title]=verdict(c,word);
+  hist.append(el('say '+tone+anim,`<b>${mine?title:'Así le fue a '+esc(V.names[p])}</b>${mine&&!c.g&&!c.y?'':`<small>${detail(c,true,word)}</small>`}`));
 }
 function explainTurn(){
   const bar=$.querySelector('.turn'),o=1-V.me,log=V.log[o],e=log[log.length-1];
   if(!bar||handoff||V.turn!==V.me) return;
-  if(e&&e.t==='g') bar.firstElementChild.append(Object.assign(document.createElement('small'),{textContent:`${V.names[o]} probó ${e.v}: ${detail(countOf(e),false)}`}));
+  if(e&&e.t==='g') bar.firstElementChild.append(Object.assign(document.createElement('small'),{textContent:`${V.names[o]} probó ${e.v}: ${detail(countOf(e),false,isWord(V.cfg))}`}));
   const id=[V.round,V.me,V.log[V.me].length].join('-');
   if(seen.turn!==id){seen.turn=id;bar.classList.add('pulse')}
 }

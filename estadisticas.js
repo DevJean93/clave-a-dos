@@ -17,7 +17,7 @@ function recordRound(v){
   const list=pastRounds(),id=roundId(v);
   if(list.slice(-50).some(r=>r.id===id)) return;
   list.push({id,at:Date.now(),mode:mode==='host'||mode==='guest'?'online':mode,level:mode==='solo'?v.cfg.level:undefined,
-    digits:v.cfg.digits,me:v.me,names:[...v.names],winner:v.winner,secrets:[...v.secrets],
+    kind:v.cfg.kind,digits:v.cfg.digits,me:v.me,names:[...v.names],winner:v.winner,secrets:[...v.secrets],
     tries:v.log.map(l=>l.length),found:v.log.map((l,p)=>l.some(e=>e.t==='g'&&e.v===v.secrets[1-p]))});
   store.set(STATS_KEY,list.slice(-STATS_MAX));
 }
@@ -38,12 +38,14 @@ function summary(list){
 let statsMode=null,statsShown=STATS_PAGE;
 const statBox=(n,t)=>`<div class="stat"><b class="num">${n}</b><small>${t}</small></div>`;
 function myStats(list){
-  const s=summary(list),digits=[...new Set(list.map(r=>r.digits))].sort();
+  const s=summary(list),word=r=>r.kind==='word';
+  // primero los números y después las palabras, de menor a mayor largo
+  const groups=[false,true].flatMap(w=>[...new Set(list.filter(r=>word(r)===w).map(r=>r.digits))].sort().map(d=>[w,d]));
   return `<div class="stats">${statBox(s.wins,s.wins===1?'victoria':'victorias')}${statBox(Math.round(s.wins/s.played*100)+' %','de rondas ganadas')}${statBox(s.now,'racha actual')}${statBox(s.best,'mejor racha')}</div>
   <p class="soft">${plural(s.played,'ronda','rondas')}: ${plural(s.wins,'ganada','ganadas')}, ${plural(s.losses,'perdida','perdidas')} y ${plural(s.draws,'empate','empates')}.</p>
-  <div class="card"><b>Intentos para descubrir el número</b>${digits.map(d=>{
-    const t=summary(list.filter(r=>r.digits===d)).tries;
-    return `<div class="line"><span>Con ${d} dígitos</span><span class="soft">${t.length?`promedio <b class="num">${average(t)}</b>, mejor <b class="num">${Math.min(...t)}</b>`:'todavía no lo descubres'}</span></div>`;
+  <div class="card"><b>Intentos para descubrir ${list.some(word)?list.every(word)?'la palabra':'el número o la palabra':'el número'}</b>${groups.map(([w,d])=>{
+    const t=summary(list.filter(r=>word(r)===w&&r.digits===d)).tries;
+    return `<div class="line"><span>${w?`Palabras de ${d} letras`:`Con ${d} dígitos`}</span><span class="soft">${t.length?`promedio <b class="num">${average(t)}</b>, mejor <b class="num">${Math.min(...t)}</b>`:w?'todavía no la descubres':'todavía no lo descubres'}</span></div>`;
   }).join('')}</div>`;
 }
 /* Cuando dos personas comparten el teléfono no hay un "yo": se muestra a cada quien por su nombre. */
@@ -54,14 +56,15 @@ function sharedStats(list){
     x.name=n;x.played++;if(r.winner===p)x.wins++;if(r.found[p])x.tries.push(r.tries[p]);people.set(k,x);
   });
   return `<div class="card">${[...people.values()].sort((a,b)=>b.wins-a.wins).map(x=>`<div class="line"><span class="who">${esc(x.name)}</span><span class="soft"><b class="num">${x.wins}</b> de ${plural(x.played,'ronda','rondas')}, promedio <b class="num">${average(x.tries)}</b></span></div>`).join('')}</div>
-  <p class="soft">Rondas ganadas por cada quien y promedio de intentos para descubrir el número.</p>`;
+  <p class="soft">Rondas ganadas por cada quien y promedio de intentos para acertar.</p>`;
 }
 function historyRow(r){
   const me=r.mode==='local'?0:r.me,o=1-me,win=r.winner===me;
   const title=r.winner<0?'Empate':r.mode==='local'?`Ganó ${esc(r.names[r.winner])}`:win?'Ganaste':'Perdiste';
   const rival=r.mode==='local'?`${esc(r.names[0])} y ${esc(r.names[1])}`:`contra ${esc(r.names[o])}${BOT_LEVELS[r.level]?` (${BOT_LEVELS[r.level]})`:''}`;
   const did=p=>r.found[p]?`en ${plural(r.tries[p],'intento','intentos')}`:'sin descubrir';
-  const who=p=>r.mode==='local'?`El de ${esc(r.names[p])}`:p===me?'Tu número':'El suyo';
+  const w=r.kind==='word';
+  const who=p=>r.mode==='local'?`${w?'La':'El'} de ${esc(r.names[p])}`:p===me?(w?'Tu palabra':'Tu número'):w?'La suya':'El suyo';
   return `<li class="past ${r.winner<0?'draw':r.mode==='local'?'c'+r.winner:win?'won':'lost'}"><div class="row"><b class="grow">${title}</b><small class="soft">${new Date(r.at).toLocaleDateString('es',{day:'numeric',month:'short'})}</small></div>
   <small class="soft">${rival}</small>
   <small>${who(o)}: <b class="num">${r.secrets[o]}</b>, ${did(me)}</small>
