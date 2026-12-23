@@ -17,6 +17,7 @@ function tutorText(){
   if(T.step==='first') return ['Descubre el número secreto',`Tiene 4 dígitos. Para empezar, escribe ${tutorNum(TUTOR.first)} y toca Probar.`];
   if(T.step==='second') return ['Usa lo que ya sabes',`Deja el 4 donde está, cambia de lugar el 7 y el 2, y prueba el 8 en vez del 9: ${tutorNum(TUTOR.second)}.`];
   if(!T.misses) return ['¡Tienes los cuatro dígitos! Ahora te toca a ti','El 4 va primero. Ordena el 2, el 7 y el 8 sin repetir un lugar donde ya salieron en amarillo.'];
+  if(T.misses===1&&T.log[T.log.length-1][2]==='2') return ['¡Casi! El 2 ya está en su lugar','El 7 salió amarillo en el tercero y en el cuarto, así que va en el segundo.'];
   if(T.misses===1) return ['Todavía no. Mira el 2','Salió amarillo en el segundo y en el cuarto lugar, así que va en el tercero.'];
   return ['Queda una sola opción',`El 2 va tercero, el 7 segundo y el 8 al final. Escribe ${tutorNum(TUTOR.secret)}.`];
 }
@@ -99,7 +100,7 @@ Object.assign(acts,{
     tutorDone();
     if(T.back==='join'){resetUi();screen='join';render()}else leave();
   },
-  tutorBot(){acts.setup({dataset:{m:'solo'}})}
+  tutorBot(){acts.quick()}
 });
 document.addEventListener('keydown',e=>{
   if(screen!=='tutor'||e.ctrlKey||e.metaKey||e.altKey) return;
