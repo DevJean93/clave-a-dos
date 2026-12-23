@@ -1,7 +1,12 @@
 'use strict';
 /* ============ Motor del juego (no toca la pantalla) ============ */
-const DEF={digits:5,max:10,repeat:true,fb:'pos',last:true,hint:true,timer:0,wins:1,prize:'',level:'normal'};
+const DEF={kind:'num',letters:5,digits:5,max:10,repeat:true,fb:'pos',last:true,hint:true,timer:0,wins:1,prize:'',level:'normal'};
 const PRIZES=['Quien pierde prepara el desayuno','Quien pierde da un masaje de 10 minutos','Quien gana elige la película','Quien pierde invita el postre','Quien pierde lava los platos','Quien gana elige la próxima cita'];
+
+/* Se puede jugar con números o con palabras (kind). En una partida, digits es siempre el largo de lo que se adivina. */
+const isWord=c=>c.kind==='word';
+const by=(c,num,word)=>isWord(c)?word:num;
+const matchCfg=()=>Object.assign({},cfg,isWord(cfg)?{digits:cfg.letters,repeat:true}:{});
 
 function feedback(secret,guess){
   const r=Array(guess.length).fill('x'),left={};
@@ -10,11 +15,16 @@ function feedback(secret,guess){
   return r.join('');
 }
 function problem(cfg,v){
+  if(isWord(cfg)){
+    if(!/^[A-ZÑ]+$/.test(v)||v.length!==cfg.digits) return `Escribe una palabra de ${cfg.digits} letras`;
+    return isRealWord(v)?'':`${v} no está en la lista de palabras`;
+  }
   if(!/^\d+$/.test(v)||v.length!==cfg.digits) return `Escribe ${cfg.digits} dígitos`;
   if(!cfg.repeat&&new Set(v).size!==v.length) return 'En esta partida no se repiten dígitos';
   return '';
 }
 function randomSecret(cfg){
+  if(isWord(cfg)) return randomWord(cfg.digits);
   const pool=[...'0123456789'];let s='';
   while(s.length<cfg.digits){const i=Math.floor(Math.random()*pool.length);s+=pool[i];if(!cfg.repeat)pool.splice(i,1)}
   return s;
@@ -34,7 +44,7 @@ function arm(S){S.paused=null;S.deadline=S.phase==='play'&&S.cfg.timer?Date.now(
 function act(S,p,a){
   const o=1-p;
   if(a.t==='secret'){
-    if(S.phase!=='secret'||S.secrets[p]) return 'Ya elegiste tu número';
+    if(S.phase!=='secret'||S.secrets[p]) return by(S.cfg,'Ya elegiste tu número','Ya elegiste tu palabra');
     const e=problem(S.cfg,String(a.v));if(e) return e;
     S.secrets[p]=String(a.v);
     if(S.secrets[o]) S.phase='play';
@@ -182,10 +192,15 @@ function host(isNew){
       if(peer!==p||!m) return;
       if(m.t==='hi'){
         if(guestTok&&m.tok!==guestTok){c.send({t:'full'});setTimeout(()=>c.close(),500);return}
+        // las versiones anteriores del juego no tienen teclado de letras
+        if(isWord(S?S.cfg:cfg)&&!m.words){
+          c.send({t:'err',m:'Tu juego no está actualizado. Ciérralo y vuelve a abrirlo para jugar con palabras.'});
+          toast('El otro teléfono tiene una versión anterior. Pídele que cierre el juego y lo vuelva a abrir.');return;
+        }
         const old=conn;conn=c;if(old&&old!==c)try{old.close()}catch(e){}
         guestTok=m.tok;lastRx=Date.now();
         const nm=String(m.name||'').trim().slice(0,14)||'Jugador 2';
-        if(!S) S=newMatch(cfg,[names[0]||'Jugador 1',nm]); else S.names[1]=nm;
+        if(!S) S=newMatch(matchCfg(),[names[0]||'Jugador 1',nm]); else S.names[1]=nm;
         linkUp=true;unpause();sync();return;
       }
       if(c!==conn) return;
@@ -210,7 +225,7 @@ function guest(){
   p.on('open',()=>{
     if(peer!==p) return;
     const c=conn=p.connect(PRE+room,{reliable:true});
-    c.on('open',()=>{lastRx=Date.now();c.send({t:'hi',tok,name:names[0]})});
+    c.on('open',()=>{lastRx=Date.now();c.send({t:'hi',tok,name:names[0],words:1})});
     c.on('data',m=>{
       if(peer!==p||!m) return;
       lastRx=Date.now();
@@ -261,19 +276,22 @@ const soundBtn=()=>`<button class="snd" data-act="snd" aria-label="Sonido" aria-
 
 /* Resumen de las reglas elegidas, para no tener que abrir "Personalizar". */
 function rulesText(){
-  return [`${cfg.digits} dígitos`,cfg.max?`${cfg.max} intentos`:'intentos sin límite',cfg.fb==='count'&&'solo cantidades',cfg.timer&&`${cfg.timer} s por turno`,cfg.wins>1&&`a ${cfg.wins} rondas`].filter(Boolean).join(', ');
+  return [by(cfg,`${cfg.digits} dígitos`,`palabras de ${cfg.letters} letras`),cfg.max?`${cfg.max} intentos`:'intentos sin límite',cfg.fb==='count'&&'solo cantidades',cfg.timer&&`${cfg.timer} s por turno`,cfg.wins>1&&`a ${cfg.wins} rondas`].filter(Boolean).join(', ');
 }
+const kindSeg=()=>seg('kind',[['num','Números'],['word','Palabras']]);
 function rulesView(){
   return `<div class="rules">
     ${mode==='solo'?`<div class="opt"><b>Dificultad del bot</b><small>${{easy:'Olvida muchas de sus respuestas.',normal:'A veces se le escapa una respuesta.',hard:'Lo recuerda todo y elige el mejor intento.'}[cfg.level]}</small>${seg('level',[['easy','Fácil'],['normal','Normal'],['hard','Difícil']])}</div>`:''}
-    <div class="opt"><b>Dígitos del número</b>${seg('digits',[[3,3],[4,4],[5,5],[6,6]])}</div>
+    <div class="opt"><b>Se juega con</b>${kindSeg()}</div>
+    ${isWord(cfg)?`<div class="opt"><b>Letras de la palabra</b>${seg('letters',[[4,4],[5,5],[6,6]])}</div>`
+      :`<div class="opt"><b>Dígitos del número</b>${seg('digits',[[3,3],[4,4],[5,5],[6,6]])}</div>`}
     <div class="opt"><b>Intentos por jugador</b>${seg('max',[[6,6],[8,8],[10,10],[15,15],[0,'Sin límite']])}</div>
-    <div class="opt"><b>Respuesta a cada intento</b><small>${cfg.fb==='pos'?'Se ve cuál dígito acertó y cuál está en otra posición.':'Más difícil: solo se dice cuántos acertaron, no cuáles.'}</small>${seg('fb',[['pos','Por dígito'],['count','Solo cantidades']])}</div>
+    <div class="opt"><b>Respuesta a cada intento</b><small>${cfg.fb==='pos'?by(cfg,'Se ve cuál dígito acertó y cuál está en otra posición.','Se ve cuál letra acertó y cuál está en otra posición.'):'Más difícil: solo se dice cuántos acertaron, no cuáles.'}</small>${seg('fb',[['pos',by(cfg,'Por dígito','Por letra')],['count','Solo cantidades']])}</div>
     <div class="opt"><b>Tiempo por turno</b><small>Si se acaba, se pierde el turno.</small>${seg('timer',[[0,'Libre'],[30,'30 s'],[60,'60 s'],[120,'2 min']])}</div>
     <div class="opt"><b>Rondas para ganar</b><small>Se turnan quién empieza.</small>${seg('wins',[[1,1],[2,2],[3,3]])}</div>
-    ${sw('repeat','Permitir dígitos repetidos','Por ejemplo, 77012.')}
+    ${isWord(cfg)?'':sw('repeat','Permitir dígitos repetidos','Por ejemplo, 77012.')}
     ${sw('last','Última oportunidad','Si quien empezó acierta, el otro tiene un intento más para empatar.')}
-    ${sw('hint','Una pista por ronda','Revela un dígito en su posición, pero gasta el turno.')}
+    ${sw('hint','Una pista por ronda',by(cfg,'Revela un dígito en su posición, pero gasta el turno.','Revela una letra en su posición, pero gasta el turno.'))}
     ${mode==='solo'?'':`<div class="opt"><label for="pz">Apuesta (opcional)</label><input type="text" id="pz" maxlength="70" autocomplete="off" value="${esc(cfg.prize)}" placeholder="Quien pierde…"><button class="link" data-act="prize">Sugerir una</button></div>`}
   </div>`;
 }
@@ -281,9 +299,10 @@ function rulesView(){
 const screens={
 home(){
   const sv=store.get('clave-save');
-  return `<div class="row"><span class="grow"></span>${soundBtn()}</div><div class="push"><div class="hero" aria-hidden="true">${tile(4,'g')}${tile(0,'x')}${tile(7,'y')}${tile(2,'g')}${tile(9,'x')}</div>
-  <h1>Clave a dos</h1><p class="soft" style="margin-top:10px;font-size:18px">Cada quien esconde un número. Gana quien descubra primero el del otro.</p></div>
+  return `<div class="row"><span class="grow"></span>${soundBtn()}</div><div class="push"><div class="hero" aria-hidden="true">${[...by(cfg,'40729','CLAVE')].map((d,i)=>tile(d,'gxygx'[i])).join('')}</div>
+  <h1>Clave a dos</h1><p class="soft" style="margin-top:10px;font-size:18px">${by(cfg,'Cada quien esconde un número. Gana quien descubra primero el del otro.','Cada quien esconde una palabra. Gana quien descubra primero la del otro.')}</p></div>
   <div class="stack">
+    <div class="kind">${kindSeg()}</div>
     ${sv?'<button class="btn" data-act="resume">Continuar partida</button>':''}
     <button class="btn c0" data-act="quick">Partida rápida<small>Contra el bot, ${rulesText()}</small></button>
     <button class="btn c1" data-act="pair">Jugar en pareja</button>
@@ -292,11 +311,11 @@ home(){
   </div>
   ${Instalar.view()}
   <details class="push"><summary>Cómo se juega</summary>
-    <p>Los dos eligen un número secreto y se turnan para adivinar. Después de cada intento aparece qué tan cerca estuvo:</p>
-    <div class="leg">${tile(4,'g')}<span>El dígito está y en esa posición.</span></div>
-    <div class="leg">${tile(7,'y')}<span>El dígito está, pero en otra posición.</span></div>
-    <div class="leg">${tile(0,'x')}<span>El dígito no está, o ya no quedan más iguales.</span></div>
-    <p>El número puede empezar con cero.</p>
+    <p>Los dos eligen ${by(cfg,'un número secreto','una palabra secreta')} y se turnan para adivinar. Después de cada intento aparece qué tan cerca estuvo:</p>
+    <div class="leg">${tile(by(cfg,4,'C'),'g')}<span>${by(cfg,'El dígito','La letra')} está y en esa posición.</span></div>
+    <div class="leg">${tile(by(cfg,7,'A'),'y')}<span>${by(cfg,'El dígito','La letra')} está, pero en otra posición.</span></div>
+    <div class="leg">${tile(by(cfg,0,'L'),'x')}<span>${by(cfg,'El dígito','La letra')} no está, o ya no quedan más iguales.</span></div>
+    <p>${by(cfg,'El número puede empezar con cero.','Se escribe sin tildes: CAFÉ es CAFE. La Ñ sí cuenta como otra letra. Solo valen palabras de la lista en español del juego.')}</p>
     <button class="btn alt" data-act="tutor">Practicar con una ronda guiada</button>
   </details>`;
 },
@@ -345,25 +364,28 @@ game(){
 
 function coverView(){
   const n=esc(V.names[viewer]),sec=S.phase==='secret';
-  return `<div class="cover c${viewer}"><h1>Turno de ${n}</h1><p style="font-size:18px">${sec?'Vas a escribir tu número secreto.':'Vas a ver tus intentos.'} Que ${esc(V.names[1-viewer])} no mire la pantalla.</p><button class="btn" data-act="uncover">Soy ${n}</button></div>`;
+  return `<div class="cover c${viewer}"><h1>Turno de ${n}</h1><p style="font-size:18px">${sec?by(V.cfg,'Vas a escribir tu número secreto.','Vas a escribir tu palabra secreta.'):'Vas a ver tus intentos.'} Que ${esc(V.names[1-viewer])} no mire la pantalla.</p><button class="btn" data-act="uncover">Soy ${n}</button></div>`;
 }
 const netBar=()=>!online()?'<div class="net" role="status">Se perdió la conexión con tu pareja. Reconectando…</div>':'';
-function padView(best={}){
-  return `<div class="pad">${[1,2,3,4,5,6,7,8,9,0].map(d=>`<button data-act="key" data-d="${d}" class="${best[d]||''} ${ui.marks[d]?'mark':''}" aria-label="${d}${ui.marks[d]?', descartado':''}">${d}</button>`).join('')}</div>`;
+const KEYS=['QWERTYUIOP','ASDFGHJKLÑ','ZXCVBNM'];
+function padView(best={},word=false){
+  const key=d=>`<button data-act="key" data-d="${d}" class="${best[d]||''} ${ui.marks[d]?'mark':''}" aria-label="${d}${ui.marks[d]?(word?', descartada':', descartado'):''}">${d}</button>`;
+  if(word) return `<div class="pad abc">${KEYS.map(r=>`<div>${[...r].map(key).join('')}</div>`).join('')}</div>`;
+  return `<div class="pad">${[1,2,3,4,5,6,7,8,9,0].map(key).join('')}</div>`;
 }
 function inputView(hide){
   const n=V.cfg.digits;
-  return `<div class="in" aria-label="Número escrito">${Array.from({length:n},(_,i)=>tile(ui.buf[i]===undefined?'':hide?'•':ui.buf[i],i===ui.buf.length?'cur':'')).join('')}</div>`;
+  return `<div class="in" aria-label="${by(V.cfg,'Número escrito','Palabra escrita')}">${Array.from({length:n},(_,i)=>tile(ui.buf[i]===undefined?'':hide?'•':ui.buf[i],i===ui.buf.length?'cur':'')).join('')}</div>`;
 }
 function secretView(){
-  if(V.mine) return `${netBar()}<div class="push"><h2>Tu número está guardado</h2><p class="soft" style="margin-top:8px">Esperando a que ${esc(V.names[1-V.me])} elija el suyo.</p></div><div class="in">${[...V.mine].map(d=>tile(d)).join('')}</div><button class="link push" data-act="quit">Salir de la partida</button>`;
-  return `${netBar()}<div class="row"><h2 class="grow">Elige tu número secreto</h2>${soundBtn()}<button class="link" data-act="quit">Salir</button></div>
-  <p class="soft">${V.cfg.digits} dígitos${V.cfg.repeat?', se pueden repetir':', sin repetir'}. ${esc(V.names[1-V.me])} intentará adivinarlo${V.cfg.max?` en ${V.cfg.max} intentos`:''}.</p>
+  if(V.mine) return `${netBar()}<div class="push"><h2>${by(V.cfg,'Tu número está guardado','Tu palabra está guardada')}</h2><p class="soft" style="margin-top:8px">Esperando a que ${esc(V.names[1-V.me])} elija ${by(V.cfg,'el suyo','la suya')}.</p></div><div class="in">${[...V.mine].map(d=>tile(d)).join('')}</div><button class="link push" data-act="quit">Salir de la partida</button>`;
+  return `${netBar()}<div class="row"><h2 class="grow">${by(V.cfg,'Elige tu número secreto','Elige tu palabra secreta')}</h2>${soundBtn()}<button class="link" data-act="quit">Salir</button></div>
+  <p class="soft">${isWord(V.cfg)?`${V.cfg.digits} letras, sin tildes`:`${V.cfg.digits} dígitos${V.cfg.repeat?', se pueden repetir':', sin repetir'}`}. ${esc(V.names[1-V.me])} intentará ${by(V.cfg,'adivinarlo','adivinarla')}${V.cfg.max?` en ${V.cfg.max} intentos`:''}.</p>
   ${V.cfg.prize?`<p class="prize">${esc(V.cfg.prize)}</p>`:''}
   <div class="push">${inputView(ui.hide)}</div>
-  <div class="tools"><button data-act="hide" aria-pressed="${!ui.hide}">${ui.hide?'Ver número':'Ocultar'}</button><button data-act="rand">Al azar</button><button data-act="del">Borrar</button></div>
-  ${padView()}
-  <button class="btn c${V.me}" data-act="ok" ${ui.buf.length<V.cfg.digits?'disabled':''}>Guardar número</button>`;
+  <div class="tools"><button data-act="hide" aria-pressed="${!ui.hide}">${ui.hide?by(V.cfg,'Ver número','Ver palabra'):'Ocultar'}</button><button data-act="rand">Al azar</button><button data-act="del">Borrar</button></div>
+  ${padView({},isWord(V.cfg))}
+  <button class="btn c${V.me}" data-act="ok" ${ui.buf.length<V.cfg.digits?'disabled':''}>${by(V.cfg,'Guardar número','Guardar palabra')}</button>`;
 }
 function rowView(e,i,isNew){
   if(e.t==='h') return `<div class="h"><i>${i+1}</i><div class="ev">Pista: la posición ${e.i+1} es <b class="num">${e.d}</b></div></div>`;
@@ -392,16 +414,16 @@ function playView(){
   <div class="hist" id="hist">${log.length?log.map((e,i)=>rowView(e,i,isNew&&i===log.length-1)).join(''):`<p class="empty">${empty}</p>`}</div>`;
   if(handoff) return head+`<button class="btn c${o}" data-act="pass">Pasar el teléfono a ${on}</button>`;
   return head+`${inputView(false)}
-  <div class="tools"><button data-act="note" aria-pressed="${ui.note}">${ui.note?'Toca para tachar':'Tachar dígitos'}</button>${V.cfg.hint?`<button data-act="hint" ${V.hint?'':'disabled'}>Pedir pista</button>`:''}<button data-act="peek" aria-pressed="${ui.peek}">${ui.peek?`<span class="num">${V.mine}</span>`:'Mi número'}</button></div>
-  ${padView(best)}
+  <div class="tools"><button data-act="note" aria-pressed="${ui.note}">${ui.note?'Toca para tachar':by(V.cfg,'Tachar dígitos','Tachar letras')}</button>${V.cfg.hint?`<button data-act="hint" ${V.hint?'':'disabled'}>Pedir pista</button>`:''}<button data-act="peek" aria-pressed="${ui.peek}">${ui.peek?`<span class="num">${V.mine}</span>`:by(V.cfg,'Mi número','Mi palabra')}</button></div>
+  ${padView(best,isWord(V.cfg))}
   <div class="row"><button class="btn alt" style="flex:1" data-act="del" ${ui.buf?'':'disabled'}>Borrar</button><button class="btn c${me}" style="flex:2" data-act="ok" ${mine&&online()&&ui.buf.length===V.cfg.digits?'':'disabled'}>${mine?'Probar':'Espera tu turno'}</button></div>
   <div class="tools">${!chat?'':Object.entries(REACTIONS).map(([e,[name,svg]])=>`<button data-act="emo" data-e="${e}" aria-label="Enviar ${name}">${svg}</button>`).join('')}<button data-act="quit" style="font-size:14px">Salir</button></div>`;
 }
 function endView(){
   const w=V.winner,match=V.phase==='match',me=V.me,loc=mode==='local';
   const both=w<0&&[0,1].every(p=>V.log[p].some(e=>e.v===V.secrets[1-p]));
-  const title=w<0?(both?'¡Empate! Los dos acertaron':'Nadie lo descubrió'):loc?`¡${esc(V.names[w])} gana${match&&V.cfg.wins>1?' la partida':''}!`:w===me?(match&&V.cfg.wins>1?'¡Ganaste la partida!':'¡Ganaste!'):`${esc(V.names[w])} ganó${match&&V.cfg.wins>1?' la partida':''}`;
-  const block=p=>`<div class="card stack"><b style="color:var(--p${p})">El número de ${esc(V.names[p])}</b><div class="tiles">${[...V.secrets[p]].map(d=>tile(d)).join('')}</div><small class="soft">${esc(V.names[1-p])}: ${V.log[1-p].some(e=>e.v===V.secrets[p])?'lo descubrió en '+V.log[1-p].length+(V.log[1-p].length===1?' intento':' intentos'):'no lo descubrió'}</small></div>`;
+  const title=w<0?(both?'¡Empate! Los dos acertaron':by(V.cfg,'Nadie lo descubrió','Nadie la descubrió')):loc?`¡${esc(V.names[w])} gana${match&&V.cfg.wins>1?' la partida':''}!`:w===me?(match&&V.cfg.wins>1?'¡Ganaste la partida!':'¡Ganaste!'):`${esc(V.names[w])} ganó${match&&V.cfg.wins>1?' la partida':''}`;
+  const block=p=>`<div class="card stack"><b style="color:var(--p${p})">${by(V.cfg,'El número','La palabra')} de ${esc(V.names[p])}</b><div class="tiles">${[...V.secrets[p]].map(d=>tile(d)).join('')}</div><small class="soft">${esc(V.names[1-p])}: ${V.log[1-p].some(e=>e.v===V.secrets[p])?by(V.cfg,'lo','la')+' descubrió en '+V.log[1-p].length+(V.log[1-p].length===1?' intento':' intentos'):by(V.cfg,'no lo descubrió','no la descubrió')}</small></div>`;
   const wait=!loc&&V.ready[me];
   return `${netBar()}${scoreView()}<h2 class="push" style="font-size:34px" role="status">${title}</h2>
   ${match&&V.cfg.prize?`<p class="prize"><b>La apuesta:</b> ${esc(V.cfg.prize)}</p>`:''}
@@ -446,8 +468,8 @@ const acts={
     names=names.map(n=>n.trim());cfg.prize=cfg.prize.trim();savePrefs();
     S=V=null;guestTok=null;marksBy={};resetUi();
     if(mode==='host'){if(Instalar.blocked())return;screen='lobby';host(true);render();return}
-    if(mode==='solo'){S=newMatch(Object.assign({},cfg,{prize:''}),[names[0]||'Jugador',BOT_NAME]);sync();return}
-    S=newMatch(Object.assign({},cfg),[names[0]||'Jugador 1',names[1]||'Jugador 2']);viewer=0;cover=true;handoff=false;sync();
+    if(mode==='solo'){S=newMatch(Object.assign(matchCfg(),{prize:''}),[names[0]||'Jugador',BOT_NAME]);sync();return}
+    S=newMatch(matchCfg(),[names[0]||'Jugador 1',names[1]||'Jugador 2']);viewer=0;cover=true;handoff=false;sync();
   },
   async share(){
     const url=location.href.split('#')[0]+'#'+room,text=`Te reto a Clave a dos. Sala ${room}`;
@@ -489,7 +511,7 @@ const acts={
     if(ui.note&&V.phase==='play'){ui.marks[d]=!ui.marks[d];Sonido.tap();render();return}
     if(ui.buf.length>=V.cfg.digits) return;
     if(!V.cfg.repeat&&ui.buf.includes(d)){Sonido.no();toast('En esta partida no se repiten dígitos');return}
-    ui.buf+=d;Sonido.key(+d);render();
+    ui.buf+=d;Sonido.key(isWord(V.cfg)?d.charCodeAt(0)%10:+d);render();
   },
   del(){if(ui.buf)Sonido.del();ui.buf=ui.buf.slice(0,-1);render()},
   rand(){ui.buf=randomSecret(V.cfg);ui.hide=false;render()},
@@ -501,9 +523,10 @@ const acts={
     const v=ui.buf;if(v.length<V.cfg.digits) return;
     if(V.phase==='play'&&(V.turn!==V.me||handoff||!online())) return;
     if(V.phase==='secret'&&mode==='guest'&&!linkUp){toast('Espera a que vuelva la conexión');return}
+    const err=problem(V.cfg,v);if(err){Sonido.no();toast(err);return} // no borra lo escrito
     ui.buf='';ui.tab='me';play({t:V.phase==='play'?'guess':'secret',v});
   },
-  hint(){if(confirm('La pista revela un dígito, pero gasta este turno. ¿La pides?')){ui.tab='me';play({t:'hint'})}},
+  hint(){if(confirm(by(V.cfg,'La pista revela un dígito, pero gasta este turno. ¿La pides?','La pista revela una letra, pero gasta este turno. ¿La pides?'))){ui.tab='me';play({t:'hint'})}},
   next(){play({t:'next'})},
   emo(b){send({t:'emo',e:b.dataset.e});fly(b.dataset.e,V.me)}
 };
@@ -515,7 +538,8 @@ document.addEventListener('input',e=>{
 });
 document.addEventListener('keydown',e=>{
   if(screen!=='game'||cover||handoff||!V||e.ctrlKey||e.metaKey||!(V.phase==='play'||V.phase==='secret'&&!V.mine)) return;
-  if(/^\d$/.test(e.key))acts.key({dataset:{d:e.key}});
+  const d=isWord(V.cfg)?plainLetter(e.key):/^\d$/.test(e.key)?e.key:'';
+  if(d)acts.key({dataset:{d}});
   else if(e.key==='Backspace')acts.del();
   else if(e.key==='Enter'&&e.target.tagName!=='BUTTON')acts.ok();
 });
