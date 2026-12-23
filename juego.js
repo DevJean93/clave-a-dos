@@ -191,7 +191,7 @@ function host(isNew){
       if(c!==conn) return;
       lastRx=Date.now();if(!linkUp)setLink(true);
       if(m.t==='act'&&S&&m.a&&m.a.t!=='skip') apply(1,m.a);
-      if(m.t==='emo') fly(m.e);
+      if(m.t==='emo') fly(m.e,1);
       if(m.t==='bye') toast(`${S?S.names[1]:'Tu pareja'} salió de la partida`);
     });
     c.on('close',()=>{if(c===conn){conn=null;setLink(false)}});
@@ -215,7 +215,7 @@ function guest(){
       if(peer!==p||!m) return;
       lastRx=Date.now();
       if(m.t==='state'){linkUp=true;joinErr='';persist();if(!V||V.round!==m.v.round)marksBy={};setView(m.v)}
-      if(m.t==='err')toast(m.m);if(m.t==='toast')toast(m.m);if(m.t==='emo')fly(m.e);
+      if(m.t==='err')toast(m.m);if(m.t==='toast')toast(m.m);if(m.t==='emo')fly(m.e,0);
       if(m.t==='bye')toast('Tu pareja salió de la partida');
       if(m.t==='full'){netStop();joinErr='Esa sala ya tiene dos jugadores.';V=null;screen='join';render()}
     });
@@ -244,7 +244,20 @@ const tile=(d,c='')=>`<span class="t ${c}">${d}</span>`;
 const seg=(k,opts)=>`<div class="seg" role="group">${opts.map(([v,l])=>`<button data-act="cfg" data-k="${k}" data-v="${v}" aria-pressed="${String(cfg[k])===String(v)}">${l}</button>`).join('')}</div>`;
 const sw=(k,t,d)=>`<div class="opt row"><div class="grow"><b>${t}</b><small>${d}</small></div><button class="sw" role="switch" aria-label="${t}" aria-checked="${cfg[k]}" data-act="tog" data-k="${k}"></button></div>`;
 
-const soundBtn=()=>`<button class="snd" data-act="snd" aria-label="Sonido" aria-pressed="${Sonido.on}">${Sonido.on?'🔊':'🔇'}</button>`;
+/* Iconos dibujados aquí mismo: se ven igual en todos los teléfonos y funcionan sin internet. */
+const icon=d=>`<svg class="ico" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const FACE='<circle cx="12" cy="12" r="9.5"/>',SPEAKER='<path fill="currentColor" d="M11 5 6.5 9H3v6h3.5l4.5 4z"/>';
+const SOUND_ON=icon(SPEAKER+'<path d="M15 9.2a4 4 0 0 1 0 5.6M18 6.2a8.2 8.2 0 0 1 0 11.6"/>');
+const SOUND_OFF=icon(SPEAKER+'<path d="m16 9.5 5 5m0-5-5 5"/>');
+/* La clave es lo que viaja entre teléfonos: sigue siendo el emoji para entenderse con versiones anteriores. */
+const REACTIONS={
+  '❤️':['corazón',icon('<path fill="currentColor" d="M12 20.5S3 15.2 3 8.9a4.9 4.9 0 0 1 9-2.7 4.9 4.9 0 0 1 9 2.7c0 6.3-9 11.6-9 11.6z"/>')],
+  '😂':['risa',icon(FACE+'<path d="M6.8 10q1.5-2.2 3 0M14.2 10q1.5-2.2 3 0"/><path fill="currentColor" d="M7.2 13.6h9.6a4.8 4.4 0 0 1-9.6 0z"/>')],
+  '😱':['susto',icon(FACE+'<path d="m7 7.6 2-.8M17 7.6l-2-.8M8.6 10.6v.2M15.4 10.6v.2"/><ellipse cx="12" cy="16" rx="1.6" ry="2.2" fill="currentColor"/>')],
+  '🔥':['fuego',icon('<path d="M12.5 2.5c.6 3.6 6.5 6 6.5 11.8a7 7 0 0 1-14 0c0-2.5 1.2-4.3 2.6-5.6.2 1.7.9 2.6 1.9 3 .2-3.6.7-6.7 3-9.2z"/><path fill="currentColor" d="M12.2 14c.3 1.4 2 2 2 3.7a2.2 2.2 0 0 1-4.4 0c0-1.6 1.7-2.2 2.4-3.7z"/>')],
+  '😏':['picardía',icon(FACE+'<path d="M6.8 8.2h3M14.2 7.2l3-.7M8.6 11v.2M15.6 10.7v.2M9 16.2c2.8.8 5.6.1 7.2-2.4"/>')]
+};
+const soundBtn=()=>`<button class="snd" data-act="snd" aria-label="Sonido" aria-pressed="${Sonido.on}">${Sonido.on?SOUND_ON:SOUND_OFF}</button>`;
 
 const screens={
 home(){
@@ -363,7 +376,7 @@ function playView(){
   <div class="tools"><button data-act="note" aria-pressed="${ui.note}">${ui.note?'Toca para tachar':'Tachar dígitos'}</button>${V.cfg.hint?`<button data-act="hint" ${V.hint?'':'disabled'}>Pedir pista</button>`:''}<button data-act="peek" aria-pressed="${ui.peek}">${ui.peek?`<span class="num">${V.mine}</span>`:'Mi número'}</button></div>
   ${padView(best)}
   <div class="row"><button class="btn alt" style="flex:1" data-act="del" ${ui.buf?'':'disabled'}>Borrar</button><button class="btn c${me}" style="flex:2" data-act="ok" ${mine&&online()&&ui.buf.length===V.cfg.digits?'':'disabled'}>${mine?'Probar':'Espera tu turno'}</button></div>
-  <div class="tools ${chat?'react':''}">${!chat?'':['❤️','😂','😱','🔥','😏'].map(e=>`<button data-act="emo" data-e="${e}" aria-label="Enviar ${e}">${e}</button>`).join('')}${soundBtn()}<button data-act="quit" style="font-size:14px">Salir</button></div>`;
+  <div class="tools">${!chat?'':Object.entries(REACTIONS).map(([e,[name,svg]])=>`<button data-act="emo" data-e="${e}" aria-label="Enviar ${name}">${svg}</button>`).join('')}${soundBtn()}<button data-act="quit" style="font-size:14px">Salir</button></div>`;
 }
 function endView(){
   const w=V.winner,match=V.phase==='match',me=V.me,loc=mode==='local';
@@ -391,7 +404,8 @@ function render(){
   const sc=screen+(V?V.phase+cover:'');if(sc!==lastScreen){scrollTo(0,0);lastScreen=sc}
 }
 let tt;function toast(m){document.querySelectorAll('.toast').forEach(e=>e.remove());const d=document.createElement('div');d.className='toast';d.textContent=m;document.getElementById('live').append(d);clearTimeout(tt);tt=setTimeout(()=>d.remove(),2600)}
-function fly(e){if(!['❤️','😂','😱','🔥','😏'].includes(e))return;Sonido.emo();const d=document.createElement('div');d.className='fly';d.textContent=e;document.body.append(d);setTimeout(()=>d.remove(),1800)}
+/* p es quien la envía: la reacción sale con su color. */
+function fly(e,p){if(!Object.keys(REACTIONS).includes(e))return;Sonido.emo();const d=document.createElement('div');d.className='fly c'+p;d.innerHTML=REACTIONS[e][1];document.body.append(d);setTimeout(()=>d.remove(),1800)}
 
 /* ============ Acciones ============ */
 function leave(){netStop();clearTimeout(botTimer);S=V=null;mode=null;cover=handoff=false;guestTok=null;joinErr='';room='';marksBy={};resetUi();screen='home';render()}
@@ -464,7 +478,7 @@ const acts={
   },
   hint(){if(confirm('La pista revela un dígito, pero gasta este turno. ¿La pides?')){ui.tab='me';play({t:'hint'})}},
   next(){play({t:'next'})},
-  emo(b){send({t:'emo',e:b.dataset.e});fly(b.dataset.e)}
+  emo(b){send({t:'emo',e:b.dataset.e});fly(b.dataset.e,V.me)}
 };
 document.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(!b||b.disabled)return;const a=b.dataset.act;if(!['key','del','ok','emo','snd','hint'].includes(a))Sonido.tap();acts[a](b)});
 document.addEventListener('input',e=>{
